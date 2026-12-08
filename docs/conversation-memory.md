@@ -116,8 +116,10 @@ The default constructor and `CapturePolicy(max_saved=..., duplicate_score=...)`
 process this exchange’s jobs before returning, even when the background worker is
 disabled. `report.saved` contains the IDs of confirmed writes. You can recall those
 memories immediately. A job awaiting review, retry, or another worker keeps its job
-ID and stays out of `saved`. Speaker and importance metadata and the near-duplicate
-score threshold remain available in this mode.
+ID and stays out of `saved`. The near-duplicate score threshold applies in this mode
+only. Immediate captures of one owner run one at a time within a process, so two
+turns that state the same thing concurrently store it once; separate processes are
+not coordinated.
 
 Pass `SelectionPolicy(max_selected=...)` to return after enqueueing. The next turn
 may arrive before a worker commits the finding. Use `report.job_ids` to track
@@ -143,7 +145,10 @@ observation's `source_refs`. The stored memory is what any finding produces:
 
 - an `ObservationMemory`, scoped to the context's project, or to the user when no
   project is set
-- metadata equal to the task's resolved attributes, so attribute filters apply
+- metadata equal to the task's resolved attributes plus `speaker` (`user` or
+  `assistant`) and `importance` (0 to 1), under both policies. The two fields are
+  registered for the owner on first capture; an existing field with either name and
+  a different type makes capture report `SchemaError`
 - reconciled under `MaintenancePolicy`: new observations and exact duplicates apply;
   any other change proposed by a configured `reconciler` waits for `review_job`
   unless `apply_semantic_changes` is set
@@ -158,6 +163,7 @@ Captured text never becomes an explicit preference. Promote one deliberately wit
 | `saved` / `merged` | The worker committed this memory ID in immediate mode |
 | `duplicate` | An existing memory met the immediate policy’s score threshold |
 | `queued` | Recorded as a finding; `job_id` is its capture job |
+| `proposed` | Immediate mode: the job ran and its change waits for `review_job` |
 | `irrelevant` | Below `min_relevance` |
 | `ranked_out` | Relevant, but beyond `max_selected` for this turn |
 | `failed` | Selected, but the task or the queue refused it |
@@ -181,6 +187,12 @@ segments. Each finding has a stable event ID derived from its turn and segment
 index. If a worker already saved it, an immediate retry returns the original
 memory ID. Reusing the turn ID with different content or a new `occurred_at` is
 an error. Once retention expires the replay data, the runtime refuses the retry.
+
+With `RetentionPolicy(enabled=True)`, a turn's stored scores are cleared after
+`event_replay_days`. A closed task waits for all of its jobs to finish; an open
+conversation never closes, so each turn waits only for its own jobs. One small row
+per turn (IDs and the input digest) is kept permanently so that an expired turn can
+never be judged again. Retention is off by default.
 
 ## The Decisions API gate
 
@@ -222,8 +234,8 @@ async def gate(request: RelevanceInput) -> list[RelevanceVerdict]:
 - The predicate asks the model to reject credentials, but that is a classifier, not a
   guarantee. Redact secrets in the host before calling `capture`. `forget` hard-deletes
   a record.
-- A gate verdict is a relevance estimate, not proof that a statement is true. The
-  speaker of each captured segment is recorded in its `source_refs` URI.
+- A gate verdict is a relevance estimate, not proof that a statement is true. Filter
+  on `speaker` when only user statements should count.
 - Recalled text is rendered as task data. Do not move it into a system prompt.
 - A paragraph that depends on earlier turns ("yes, use that one") is judged alone.
   The predicate requires a segment to stand on its own, so such segments are dropped.

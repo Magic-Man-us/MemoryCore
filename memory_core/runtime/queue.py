@@ -191,6 +191,46 @@ class Queue:
             )
             return {event.removeprefix("finding:") for event in rows.scalars()}
 
+    def conversation_selection(
+        self,
+        owner: str,
+        task_id: str,
+        turn_id: str,
+        identity: str,
+        verdicts: str | None = None,
+    ) -> str | None:
+        """Return a turn's stored gate verdicts, first storing `verdicts` if none exist.
+
+        The first stored judgment wins, so a retry can never select new segments.
+        """
+        key = {"owner": owner, "task": task_id, "turn": turn_id}
+        with self.service._owner_lock(owner), self.transaction(owner) as session:
+            if verdicts is not None:
+                session.execute(
+                    text(
+                        """INSERT OR IGNORE INTO memory_conversation_selections
+                    (owner,task_id,turn_id,identity,verdicts,created_at)
+                    VALUES (:owner,:task,:turn,:identity,:verdicts,:created)"""
+                    ),
+                    dict(
+                        key, identity=identity, verdicts=verdicts, created=time.time()
+                    ),
+                )
+            row = session.execute(
+                text(
+                    """SELECT identity,verdicts FROM memory_conversation_selections
+                WHERE owner=:owner AND task_id=:task AND turn_id=:turn"""
+                ),
+                key,
+            ).one_or_none()
+            if row is None:
+                return None
+            if row[0] != identity:
+                raise ConflictError("conversation turn reused with different input")
+            if row[1] is None:
+                raise ConflictError("conversation turn replay window expired")
+            return row[1]
+
     def schedule_dream(self, session: Session, owner: str) -> None:
         state = self.service.store.state(session, owner)
         if state["writes"] - state["dream_writes"] < self.policy.dream_after_writes:

@@ -9,8 +9,14 @@ import pytest
 from sqlalchemy import text
 
 from memory_core import Database, MemoryCore, MemoryService
-from memory_core.integrations import CapturePolicy, Exchange, SegmentOutcome
+from memory_core.integrations import (
+    CapturePolicy,
+    ConversationMemory,
+    Exchange,
+    SegmentOutcome,
+)
 from memory_core.memory.models import (
+    AttachEvidence,
     FieldDefinition,
     FieldType,
     RegisterFieldRequest,
@@ -21,6 +27,7 @@ from memory_core.runtime.models import CompleteTaskRequest, RecordFindingRequest
 from tests import test_conversation_memory as fixtures
 from tests.test_conversation_memory import (
     CONTEXT,
+    SPINNAKER,
     UV,
     Gate,
     conversation,
@@ -67,18 +74,18 @@ async def test_replay_after_capture_worker_completed_creates_one_memory(memory):
 async def test_retry_after_successful_record_with_lost_response(memory, monkeypatch):
     exchange = Exchange(user_text=UV)
     chat = conversation(memory, Gate(default=(1, 1)))
-    original = memory.call
+    original = memory.record_finding
     lose_response = True
 
     async def unreliable(request, **kwargs):
         nonlocal lose_response
         response = await original(request, **kwargs)
-        if isinstance(request, RecordFindingRequest) and lose_response:
+        if lose_response:
             lose_response = False
             raise ConnectionError("record succeeded but its response was lost")
         return response
 
-    monkeypatch.setattr(memory, "call", unreliable)
+    monkeypatch.setattr(memory, "record_finding", unreliable)
     first = await chat.capture(CONTEXT, exchange)
     assert first.error == "ConnectionError"
     assert [item.outcome for item in first.segments] == [SegmentOutcome.FAILED]
@@ -148,18 +155,17 @@ async def test_replay_reuses_selection_when_gate_would_choose_another_fact(memor
 
 async def test_partial_capture_replays_original_selection(memory, monkeypatch):
     exchange = Exchange(user_text=f"{UV}\n\nWe deploy with Spinnaker.")
-    original = memory.call
+    original = memory.record_finding
     attempts = 0
 
     async def interrupted(request, **kwargs):
         nonlocal attempts
-        if isinstance(request, RecordFindingRequest):
-            attempts += 1
-            if attempts == 2:
-                raise ConnectionError("interrupted between selected segments")
+        attempts += 1
+        if attempts == 2:
+            raise ConnectionError("interrupted between selected segments")
         return await original(request, **kwargs)
 
-    monkeypatch.setattr(memory, "call", interrupted)
+    monkeypatch.setattr(memory, "record_finding", interrupted)
     first = await conversation(memory, Gate(default=(1, 1))).capture(CONTEXT, exchange)
     await drain(memory)
     assert first.error == "ConnectionError"
@@ -332,3 +338,134 @@ async def test_capture_snapshots_context_before_awaiting_gate(memory, immediate)
     replay = await chat.capture(original_context, exchange)
     assert replay.error is None
     assert replay.job_ids == report.job_ids
+
+
+def immediate(memory, gate, **policy):
+    return ConversationMemory(
+        memory,
+        owner_id="alice",
+        gate=gate,
+        count_tokens=len,
+        policy=CapturePolicy(**policy),
+    )
+
+
+async def selection_verdicts(memory):
+    with memory.queue.transaction("alice") as session:
+        rows = session.execute(
+            text("SELECT turn_id,verdicts FROM memory_conversation_selections")
+        ).all()
+    return {turn: verdicts is not None for turn, verdicts in rows}
+
+
+def age(memory, seconds=3 * 86400):
+    old = time.time() - seconds
+    with memory.queue.transaction("alice") as session:
+        session.execute(
+            text("UPDATE memory_job_retention SET completed_at=:old"), {"old": old}
+        )
+        session.execute(
+            text("UPDATE memory_conversation_selections SET created_at=:old"),
+            {"old": old},
+        )
+
+
+async def test_open_conversation_expires_each_turn_after_its_own_jobs(memory):
+    chat = conversation(memory, Gate(default=(1, 1)))
+    finished = Exchange(turn_id="t1", user_text=UV)
+    await chat.capture(CONTEXT, finished)
+    await drain(memory)
+    # A later turn of the same open task still has a pending job.
+    await chat.capture(CONTEXT, Exchange(turn_id="t10", user_text=SPINNAKER))
+    age(memory)
+    memory.retention = RetentionPolicy(enabled=True, event_replay_days=1)
+    await memory.maintain(owner_id="alice")
+    assert await selection_verdicts(memory) == {"t1": False, "t10": True}
+
+    gate = Gate(default=(1, 1))
+    replay = await conversation(memory, gate).capture(CONTEXT, finished)
+    assert (replay.error, gate.requests) == ("ConflictError", [])
+    assert len(await recall(memory, UV, limit=10)) == 1
+
+    await drain(memory)
+    age(memory)
+    await memory.maintain(owner_id="alice")
+    assert await selection_verdicts(memory) == {"t1": False, "t10": False}
+
+
+async def test_concurrent_turns_with_the_same_text_save_one_memory(memory):
+    first, second = await asyncio.gather(
+        immediate(memory, Gate(default=(1, 1))).capture(
+            CONTEXT, Exchange(turn_id="a", user_text=UV)
+        ),
+        immediate(memory, Gate(default=(1, 1))).capture(
+            CONTEXT, Exchange(turn_id="b", user_text=UV)
+        ),
+    )
+    assert first.error is second.error is None
+    outcomes = sorted(
+        item.outcome for report in (first, second) for item in report.segments
+    )
+    assert outcomes == [SegmentOutcome.DUPLICATE, SegmentOutcome.SAVED]
+    assert len(await recall(memory, UV, limit=10)) == 1
+
+
+async def test_concurrent_immediate_replay_reports_the_same_saved_memory(memory):
+    exchange = Exchange(user_text=UV)
+    first, second = await asyncio.gather(
+        immediate(memory, Gate(default=(1, 1))).capture(CONTEXT, exchange),
+        immediate(memory, Gate(default=(1, 1))).capture(CONTEXT, exchange),
+    )
+    assert first.error is second.error is None
+    assert first.segments == second.segments
+    assert first.segments[0].outcome is SegmentOutcome.SAVED
+    assert len(first.saved) == len(await jobs(memory)) == 1
+    assert len(await recall(memory, UV, limit=10)) == 1
+
+
+async def test_immediate_capture_reports_a_change_held_for_review(memory):
+    chat = immediate(memory, Gate(default=(1, 1)))
+    await chat.capture(CONTEXT, Exchange(user_text=UV))
+
+    async def reconciler(incoming, neighbors):
+        return AttachEvidence(
+            target_id=neighbors[0].memory.id,
+            expected_revision=neighbors[0].memory.revision,
+        )
+
+    memory.service.reconciler = reconciler
+    report = await chat.capture(CONTEXT, Exchange(user_text=SPINNAKER))
+    (segment,) = report.segments
+    assert (report.error, report.saved) == (None, [])
+    assert segment.outcome is SegmentOutcome.PROPOSED
+    assert (await jobs(memory))[segment.job_id].status == "proposed"
+
+
+async def test_both_policies_store_speaker_and_importance(memory):
+    queued = conversation(memory, Gate({"uv": (1, 0.8)}))
+    await queued.capture(CONTEXT, Exchange(user_text=UV))
+    await drain(memory)
+    direct = immediate(memory, Gate({"Spinnaker": (1, 0.4)}), max_known=3)
+    assert direct.policy.max_known == 3
+    await direct.capture(CONTEXT, Exchange(assistant_text=SPINNAKER))
+    stored = {
+        hit.memory.summary: hit.memory.metadata
+        for hit in await recall(memory, f"{UV} Spinnaker", limit=10)
+    }
+    assert stored == {
+        UV: {"speaker": "user", "importance": 0.8},
+        SPINNAKER: {"speaker": "assistant", "importance": 0.4},
+    }
+
+
+async def test_record_finding_with_metadata_requires_an_owner(memory):
+    request = RecordFindingRequest(
+        task_id="chat",
+        event_id="e1",
+        finding={
+            "statement": UV,
+            "evidence": [{"id": "e1", "uri": "conversation:t:user:0", "excerpt": UV}],
+        },
+    )
+    with pytest.raises(ValueError, match="owner"):
+        await memory.record_finding(request, owner_id="", metadata={})
