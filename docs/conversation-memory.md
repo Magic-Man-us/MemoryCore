@@ -169,11 +169,13 @@ Capture never raises for gate or queue failures, because the reply has already b
 delivered. `report.error` holds the exception type name, and segments queued before
 the failure stay queued. `unjudged_segments` counts segments beyond `max_segments`.
 
-Retrying is safe when the same `Exchange` is passed again: each segment's event ID is
-`conversation:<turn_id>:<index>` and returns its original job. `Exchange.occurred_at`
-is part of that identity, so a new `Exchange` that reuses a `turn_id` is refused with
-`ConflictError`. Persist the exchange, or at least its `turn_id` and `occurred_at`, if
-a retry must survive a restart.
+Persist the original `Exchange` to retry after a timeout or restart. The first
+successful gate result is stored as scores and a digest of the input. Concurrent
+retries reuse the winning selection, even if the gate would now choose different
+segments. Each finding has a stable event ID derived from its turn and segment
+index. If a worker already saved it, an immediate retry returns the original
+memory ID. Reusing the turn ID with different content or a new `occurred_at` is
+an error. Once retention expires the replay data, the runtime refuses the retry.
 
 ## The Decisions API gate
 
@@ -207,7 +209,7 @@ async def gate(request: RelevanceInput) -> list[RelevanceVerdict]:
 - Pass the raw user message to `Exchange`, not the prompt that contains injected
   memory, or recalled text is judged again.
 - The gate sees this turn's injected memory, not the whole store. A fact restated in
-  a turn where it was not recalled is queued again. Observation time is part of a record's
+  a turn where it was not recalled can be queued again under `SelectionPolicy`. Observation time is part of a record's
   identity, so the same statement observed twice is two records; merging them is the
   configured `reconciler`'s job, subject to review.
 - Conversation text for each turn is sent to the gate's provider. With the Decisions
