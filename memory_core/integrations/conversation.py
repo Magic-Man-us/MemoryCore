@@ -21,13 +21,24 @@ from uuid import uuid4
 from pydantic import AwareDatetime, Field, TypeAdapter, computed_field
 
 from memory_core.memory.errors import RelevanceError
-from memory_core.memory.models import Model, Nonempty, TaskContext
+from memory_core.memory.models import (
+    Create,
+    FieldDefinition,
+    FieldType,
+    Model,
+    Nonempty,
+    RecallRequest,
+    RegisterFieldRequest,
+    TaskContext,
+)
 from memory_core.runtime.core import MemoryCore
 from memory_core.runtime.models import (
     BeginTaskRequest,
+    CaptureApplied,
     CaptureResponse,
     Evidence,
     Finding,
+    JobStatus,
     RecordFindingRequest,
 )
 
@@ -51,12 +62,27 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _WORD = re.compile(r"\w")
 
 
+SPEAKER_FIELD = FieldDefinition(
+    name="speaker",
+    type=FieldType.KEYWORD,
+    description="Who said a captured conversation segment: user or assistant.",
+)
+IMPORTANCE_FIELD = FieldDefinition(
+    name="importance",
+    type=FieldType.NUMBER,
+    description="Relevance-gate importance of a captured segment, from 0 to 1.",
+)
+
+
 class Speaker(StrEnum):
     USER = "user"
     ASSISTANT = "assistant"
 
 
 class SegmentOutcome(StrEnum):
+    SAVED = "saved"
+    MERGED = "merged"
+    DUPLICATE = "duplicate"
     QUEUED = "queued"
     IRRELEVANT = "irrelevant"
     RANKED_OUT = "ranked_out"
@@ -94,15 +120,37 @@ class RelevanceGate(Protocol):
     async def __call__(self, request: RelevanceInput) -> list[RelevanceVerdict]: ...
 
 
-class SelectionPolicy(Model):
+class _ConversationPolicy(Model):
     min_relevance: Probability = 0.6
     max_segment_chars: int = Field(default=800, ge=64, le=4096)
     max_segments: int = Field(default=48, ge=1, le=MAX_GATED_SEGMENTS)
-    max_selected: int = Field(default=8, ge=1, le=MAX_GATED_SEGMENTS)
-    max_known: int = Field(default=16, ge=0, le=MAX_KNOWN_NOTES)
     capture_user: bool = True
     capture_assistant: bool = True
     gate_timeout_seconds: float = Field(default=10.0, gt=0, le=300)
+
+
+class SelectionPolicy(_ConversationPolicy):
+    """Queue selected findings for background reconciliation."""
+
+    max_selected: int = Field(default=8, ge=1, le=MAX_GATED_SEGMENTS)
+    max_known: int = Field(default=16, ge=0, le=MAX_KNOWN_NOTES)
+
+
+class CapturePolicy(_ConversationPolicy):
+    """Process selected jobs before returning and filter near-duplicates on recall."""
+
+    duplicate_score: Probability = 0.9
+    max_saved: int = Field(default=8, ge=1, le=MAX_GATED_SEGMENTS)
+
+    @property
+    def max_selected(self) -> int:
+        """Number of selected segments allowed per exchange."""
+        return self.max_saved
+
+    @property
+    def max_known(self) -> int:
+        """Maximum recalled notes supplied to the relevance gate."""
+        return 16
 
 
 class TurnRequest(Model):
@@ -129,6 +177,7 @@ class JudgedSegment(Model):
     outcome: SegmentOutcome
     # The capture job that will reconcile a queued segment into memory.
     job_id: str | None = None
+    memory_id: str | None = None
 
 
 class ExchangeReport(Model):
@@ -141,8 +190,24 @@ class ExchangeReport(Model):
 
     @computed_field
     @property
+    def saved(self) -> list[str]:
+        """Memory IDs confirmed as written by the runtime worker."""
+        return [
+            item.memory_id
+            for item in self.segments
+            if item.memory_id is not None
+            and item.outcome in (SegmentOutcome.SAVED, SegmentOutcome.MERGED)
+        ]
+
+    @computed_field
+    @property
     def job_ids(self) -> list[str]:
         return [item.job_id for item in self.segments if item.job_id is not None]
+
+
+CaptureReport = ExchangeReport
+CapturedSegment = JudgedSegment
+CaptureOutcome = SegmentOutcome
 
 
 def _paragraphs(text: str) -> list[str]:
@@ -187,7 +252,7 @@ def _bounded(block: str, limit: int) -> list[str]:
 
 
 def split_segments(
-    exchange: Exchange, policy: SelectionPolicy
+    exchange: Exchange, policy: SelectionPolicy | CapturePolicy
 ) -> tuple[list[Segment], int]:
     """Ordered segments for the gate, plus how many exceeded the per-turn bound."""
     sources = (
@@ -224,14 +289,19 @@ class ConversationMemory:
         gate: RelevanceGate,
         count_tokens: TokenCounter,
         objective: Nonempty = "Conversation",
-        policy: SelectionPolicy | None = None,
+        policy: SelectionPolicy | CapturePolicy | None = None,
     ) -> None:
         if memory.service.embedder is None:
             raise ValueError("conversation memory requires a configured Embedder")
         self.session = SessionContext(
             memory, owner_id=owner_id, count_tokens=count_tokens
         )
-        self.policy = SelectionPolicy.model_validate(policy or SelectionPolicy())
+        self.policy = (
+            policy
+            if isinstance(policy, SelectionPolicy)
+            else CapturePolicy.model_validate(policy or CapturePolicy())
+        )
+        self._fields_ready = False
         self.objective = objective
         self._memory = memory
         self._owner_id = owner_id
@@ -334,8 +404,10 @@ class ConversationMemory:
             if selected:
                 await self._begin(context)
             for position, (segment, verdict) in enumerate(selected):
-                job_id = await self._record(context.task_id, exchange, segment)
-                results.append(_result(segment, verdict, SegmentOutcome.QUEUED, job_id))
+                result = await self._capture_segment(
+                    context, exchange, segment, verdict
+                )
+                results.append(result)
                 del pending[position]
         finally:
             results.extend(
@@ -353,27 +425,85 @@ class ConversationMemory:
         )
         self._begun.add(context.task_id)
 
-    async def _record(self, task_id: str, exchange: Exchange, segment: Segment) -> str:
+    async def _capture_segment(
+        self,
+        context: TaskContext,
+        exchange: Exchange,
+        segment: Segment,
+        verdict: RelevanceVerdict,
+    ) -> JudgedSegment:
+        metadata = None
+        if isinstance(self.policy, CapturePolicy):
+            if not self._fields_ready:
+                for definition in (SPEAKER_FIELD, IMPORTANCE_FIELD):
+                    await self._memory.call(
+                        RegisterFieldRequest(definition=definition),
+                        owner_id=self._owner_id,
+                    )
+                self._fields_ready = True
+            recalled = await self._memory.call(
+                RecallRequest(
+                    query=segment.text, project_id=context.project_id, limit=1
+                ),
+                owner_id=self._owner_id,
+            )
+            if recalled.hits and recalled.hits[0].score >= self.policy.duplicate_score:
+                return _result(
+                    segment,
+                    verdict,
+                    SegmentOutcome.DUPLICATE,
+                    memory_id=recalled.hits[0].memory.id,
+                )
+            metadata = {
+                "speaker": segment.speaker.value,
+                "importance": round(verdict.importance, 4),
+            }
+        job_id = await self._record(context.task_id, exchange, segment, metadata)
+        if metadata is not None:
+            job = await self._memory.worker.run_capture(
+                owner_id=self._owner_id, job_id=job_id
+            )
+            if job.status == JobStatus.DONE and isinstance(job.result, CaptureApplied):
+                outcome = (
+                    SegmentOutcome.SAVED
+                    if isinstance(job.result.decision, Create)
+                    else SegmentOutcome.MERGED
+                )
+                return _result(segment, verdict, outcome, job_id, job.result.memory_id)
+            if job.status in (JobStatus.REJECTED, JobStatus.FAILED):
+                return _result(segment, verdict, SegmentOutcome.FAILED, job_id)
+        return _result(segment, verdict, SegmentOutcome.QUEUED, job_id)
+
+    async def _record(
+        self,
+        task_id: str,
+        exchange: Exchange,
+        segment: Segment,
+        metadata: dict[str, str | float] | None,
+    ) -> str:
         # The event ID makes a retried exchange return its original job.
         event_id = f"conversation:{exchange.turn_id}:{segment.index}"
-        response = await self._memory.call(
-            RecordFindingRequest(
-                task_id=task_id,
-                event_id=event_id,
-                finding=Finding(
-                    statement=segment.text,
-                    evidence=[
-                        Evidence(
-                            id=event_id,
-                            uri=f"conversation:{exchange.turn_id}:{segment.speaker.value}:{segment.index}",
-                            excerpt=segment.text,
-                            observed_at=exchange.occurred_at,
-                        )
-                    ],
-                ),
+        request = RecordFindingRequest(
+            task_id=task_id,
+            event_id=event_id,
+            finding=Finding(
+                statement=segment.text,
+                evidence=[
+                    Evidence(
+                        id=event_id,
+                        uri=f"conversation:{exchange.turn_id}:{segment.speaker.value}:{segment.index}",
+                        excerpt=segment.text,
+                        observed_at=exchange.occurred_at,
+                    )
+                ],
             ),
-            owner_id=self._owner_id,
         )
+        if metadata is None:
+            response = await self._memory.call(request, owner_id=self._owner_id)
+        else:
+            response = await asyncio.to_thread(
+                self._memory._record, request, self._owner_id, capture_metadata=metadata
+            )
         if not isinstance(response, CaptureResponse):
             raise TypeError("record_finding returned an unexpected response")
         return response.job_ids[0]
@@ -384,6 +514,7 @@ def _result(
     verdict: RelevanceVerdict,
     outcome: SegmentOutcome,
     job_id: str | None = None,
+    memory_id: str | None = None,
 ) -> JudgedSegment:
     return JudgedSegment(
         segment=segment,
@@ -391,4 +522,5 @@ def _result(
         importance=verdict.importance,
         outcome=outcome,
         job_id=job_id,
+        memory_id=memory_id,
     )

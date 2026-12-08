@@ -164,7 +164,7 @@ class Worker:
         # Stable ID and timestamp make retries identical. Candidates stay observations;
         # a project discovery can never silently become an explicit user preference.
         memory = ObservationMemory(
-            metadata=task.context.attributes,
+            metadata={**task.context.attributes, **payload.get("capture_metadata", {})},
             id=claim.id,
             summary=summary,
             observation=summary,

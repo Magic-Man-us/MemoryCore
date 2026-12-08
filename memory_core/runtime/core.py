@@ -435,6 +435,7 @@ class MemoryCore:
         request: RecordFindingRequest | CompleteTaskRequest,
         owner: str,
         *,
+        capture_metadata: dict[str, str | float] | None = None,
         transaction_guard: TransactionGuard | None = None,
     ) -> CaptureResponse:
         with self.service._owner_lock(owner), self.queue.transaction(owner) as session:
@@ -450,6 +451,7 @@ class MemoryCore:
                             request.task_id,
                             "finding:" + request.event_id,
                             request.finding,
+                            capture_metadata=capture_metadata,
                         )
                     ]
                 )
@@ -504,6 +506,8 @@ class MemoryCore:
         task_id: str,
         event_id: str,
         finding: Finding,
+        *,
+        capture_metadata: dict[str, str | float] | None = None,
     ) -> str:
         # Use the existing timestamp on replay; event content, not retry time, determines identity.
         old = session.execute(
@@ -523,6 +527,11 @@ class MemoryCore:
             task_id,
             event_id,
             {
+                **(
+                    {"capture_metadata": dict(capture_metadata)}
+                    if capture_metadata
+                    else {}
+                ),
                 "finding": finding.model_dump(mode="json"),
                 "captured_at": captured_at,
             },

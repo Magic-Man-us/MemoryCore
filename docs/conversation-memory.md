@@ -38,6 +38,7 @@ from memory_core.integrations import (
     ConversationMemory,
     DecisionsRelevanceGate,
     Exchange,
+    SelectionPolicy,
     TurnRequest,
 )
 from memory_core.memory.embedding import LocalSentenceEmbedder
@@ -56,6 +57,7 @@ async with memory:
     conversation = ConversationMemory(
         memory,
         owner_id=authenticated_user.id,  # Trusted host identity, never model output.
+        policy=SelectionPolicy(),
         gate=DecisionsRelevanceGate(client.decisions.create),
         count_tokens=lambda text: len(tokenizer.encode(text)),
     )
@@ -77,7 +79,7 @@ injected context (`SessionContext.commit`), then judges the exchange and queues 
 selected segments. `async with memory:` runs the worker that turns queued findings
 into searchable memory, normally within `MaintenancePolicy.poll_seconds` (0.5 s).
 
-The gate call is the only slow step. To keep it off the response path, commit and
+To keep the gate and queue operations off the response path, commit and
 schedule the capture yourself:
 
 ```python
@@ -107,6 +109,21 @@ token budget, withdrawals, and `before_action`.
 - The engine returns the nearest records even when nothing is close. Set
   `RetrievalPolicy(minimum_score=...)` on `MemoryService` to drop weak matches, and
   choose the value on your own embeddings.
+
+## Choose when memories become searchable
+
+The default constructor and `CapturePolicy(max_saved=..., duplicate_score=...)`
+process this exchange’s jobs before returning, even when the background worker is
+disabled. `report.saved` contains the IDs of confirmed writes. You can recall those
+memories immediately. A job awaiting review, retry, or another worker keeps its job
+ID and stays out of `saved`. Speaker and importance metadata and the near-duplicate
+score threshold remain available in this mode.
+
+Pass `SelectionPolicy(max_selected=...)` to return after enqueueing. The next turn
+may arrive before a worker commits the finding. Use `report.job_ids` to track
+progress. Both policies use the same durable queue and reconciliation worker.
+The existing `CaptureOutcome`, `CapturedSegment`, and `CaptureReport` imports
+remain available.
 
 ## Capture after a reply
 
@@ -138,6 +155,8 @@ Captured text never becomes an explicit preference. Promote one deliberately wit
 
 | Outcome | Meaning |
 | --- | --- |
+| `saved` / `merged` | The worker committed this memory ID in immediate mode |
+| `duplicate` | An existing memory met the immediate policy’s score threshold |
 | `queued` | Recorded as a finding; `job_id` is its capture job |
 | `irrelevant` | Below `min_relevance` |
 | `ranked_out` | Relevant, but beyond `max_selected` for this turn |

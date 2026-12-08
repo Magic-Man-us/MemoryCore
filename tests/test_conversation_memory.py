@@ -574,3 +574,42 @@ async def test_decisions_gate_matches_the_openai_sdk_wire_format():
     assert path == "/v1/decisions"
     assert body["model"] == "gpt-6-luna"
     assert [q["type"] for q in body["questions"]] == ["predicate", "score"]
+
+
+@pytest.mark.parametrize("use_default", [True, False])
+async def test_legacy_capture_is_searchable_when_after_reply_returns(
+    memory, use_default
+):
+    from memory_core.integrations import (
+        CapturedSegment,
+        CaptureOutcome,
+        CapturePolicy,
+        CaptureReport,
+    )
+
+    options = (
+        {}
+        if use_default
+        else {"policy": CapturePolicy(max_saved=1, duplicate_score=0.9)}
+    )
+    chat = ConversationMemory(
+        memory,
+        owner_id="alice",
+        gate=Gate({"uv": (1, 0.8)}),
+        count_tokens=len,
+        **options,
+    )
+    draft = await chat.before_reply(turn("Remember this"))
+    report = await chat.after_reply(draft, Exchange(user_text=UV))
+    assert isinstance(report, CaptureReport)
+    (segment,) = report.segments
+    assert isinstance(segment, CapturedSegment)
+    assert segment.outcome is CaptureOutcome.SAVED
+    assert report.saved == [segment.memory_id]
+    (hit,) = await recall(memory, UV, filter=Eq(field="speaker", value="user"))
+    assert hit.memory.id == segment.memory_id
+    assert hit.memory.metadata["importance"] == 0.8
+    duplicate = await chat.capture(CONTEXT, Exchange(user_text=UV))
+    assert duplicate.segments[0].outcome is CaptureOutcome.DUPLICATE
+    assert duplicate.segments[0].memory_id == segment.memory_id
+    assert duplicate.saved == []

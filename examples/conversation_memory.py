@@ -16,6 +16,7 @@ from memory_core.integrations import (
     ConversationMemory,
     Exchange,
     RelevanceVerdict,
+    SelectionPolicy,
     TurnRequest,
 )
 from memory_core.memory.models import TaskContext
@@ -70,6 +71,7 @@ async def main():
     conversation = ConversationMemory(
         memory,
         owner_id="alice",  # From the host's authenticated session, never from the model.
+        policy=SelectionPolicy(),
         gate=keyword_gate,
         count_tokens=lambda text: len(text.split()),
     )

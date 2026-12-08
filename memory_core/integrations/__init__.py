@@ -1,6 +1,10 @@
 """Optional agent/transport integrations. Core imports never load vendor SDKs."""
 
 from .conversation import (
+    CapturedSegment,
+    CaptureOutcome,
+    CapturePolicy,
+    CaptureReport,
     ConversationMemory,
     Exchange,
     ExchangeReport,
@@ -23,6 +27,10 @@ from .session import (
 )
 
 __all__ = [
+    "CaptureOutcome",
+    "CapturePolicy",
+    "CaptureReport",
+    "CapturedSegment",
     "ContextUpdate",
     "ConversationMemory",
     "DecisionsRelevanceGate",
