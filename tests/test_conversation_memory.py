@@ -290,7 +290,7 @@ async def test_retried_exchange_returns_the_same_jobs(memory):
     # The same turn ID with different content is refused by the event log.
     changed = await chat.capture(CONTEXT, Exchange(turn_id="t1", user_text=UV))
     assert changed.error == ConflictError.__name__
-    assert [s.outcome for s in changed.segments] == [SegmentOutcome.FAILED]
+    assert changed.segments == []  # Rejected before judging the changed turn.
     assert len(await jobs(memory)) == 1
 
 
