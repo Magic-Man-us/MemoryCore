@@ -22,7 +22,7 @@ from memory_core.memory.models import (
 from memory_core.memory.reconciliation import equivalent
 
 from .dreams import advance, scan_for
-from .models import JobKind, JobResultKind, JobStatus
+from .models import JobKind, JobResultKind, JobStatus, JobView
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
@@ -71,7 +71,7 @@ class Worker:
             try:
                 worked = await self.run_once()
                 self.last_error = None
-            except Exception as exc:  # noqa: BLE001 — retain durable failures from provider callbacks
+            except Exception as exc:  # noqa: BLE001 — retain provider failures
                 self.last_error = type(exc).__name__
                 worked = False
             if not worked:
@@ -93,9 +93,7 @@ class Worker:
                 )
 
                 def next_owner() -> str | None:
-                    with (
-                        self.service.store.db.session_scope() as session,
-                    ):
+                    with (self.service.store.db.session_scope() as session,):
                         return session.execute(
                             text(
                                 "SELECT owner FROM memory_owners WHERE owner>:o ORDER BY owner LIMIT 1"
@@ -111,6 +109,33 @@ class Worker:
                     await self.runtime.maintain(owner_id=owner)
                     self._retention_owner = owner
             return False
+        await self._run_claim(claim)
+        return True
+
+    async def run_capture(self, *, owner_id: str, job_id: str) -> JobView:
+        """Process only the named capture, waiting boundedly for an existing lease.
+
+        Retry backoff and review decisions remain durable queue states. A caller
+        receives the current job status when processing cannot complete now.
+        """
+        deadline = time.monotonic() + self.policy.job_timeout_seconds
+        while True:
+            job = await asyncio.to_thread(self.queue.capture_job, owner_id, job_id)
+            if job.status not in (JobStatus.PENDING, JobStatus.RUNNING):
+                return job
+            claim = await asyncio.to_thread(
+                self.queue.claim, owner_id, job_id=job_id, kind=JobKind.CAPTURE
+            )
+            if claim is not None:
+                await self._run_claim(claim)
+                return await asyncio.to_thread(self.queue.capture_job, owner_id, job_id)
+            job = await asyncio.to_thread(self.queue.capture_job, owner_id, job_id)
+            remaining = deadline - time.monotonic()
+            if job.status != JobStatus.RUNNING or remaining <= 0:
+                return job
+            await asyncio.sleep(min(self.policy.poll_seconds, 0.05, remaining))
+
+    async def _run_claim(self, claim: Claim) -> None:
         try:
             async with asyncio.timeout(self.policy.job_timeout_seconds):
                 if claim.kind == JobKind.CAPTURE:
@@ -124,9 +149,8 @@ class Worker:
         except asyncio.CancelledError as exc:
             await asyncio.to_thread(self.queue.fail, claim, exc)
             raise
-        except Exception as exc:  # noqa: BLE001 — retain durable failures from provider callbacks
+        except Exception as exc:  # noqa: BLE001 — retain provider failures
             await asyncio.to_thread(self.queue.fail, claim, exc)
-        return True
 
     def _finish(
         self, claim: Claim, status: JobStatus, result: dict[str, JsonValue]
@@ -168,9 +192,11 @@ class Worker:
             id=claim.id,
             summary=summary,
             observation=summary,
-            scope=ProjectScope(project_id=task.context.project_id)
-            if task.context.project_id
-            else UserScope(),
+            scope=(
+                ProjectScope(project_id=task.context.project_id)
+                if task.context.project_id
+                else UserScope()
+            ),
             source_refs=list(dict.fromkeys([e["uri"] for e in evidence]))
             or [f"task:{claim.task_id}"],
             created_at=payload["captured_at"],
