@@ -6,12 +6,20 @@ import asyncio
 import math
 import statistics
 import time
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import Field, ValidationError, model_validator
 
 from .interfaces import Reconciler
-from .models import DECISION_ADAPTER, Memory, MemoryHit, Model, Nonempty, Reconciliation
+from .models import (
+    DECISION_ADAPTER,
+    Create,
+    Memory,
+    MemoryHit,
+    Model,
+    Nonempty,
+    Reconciliation,
+)
 
 
 class ReconciliationCase(Model):
@@ -22,14 +30,15 @@ class ReconciliationCase(Model):
     rationale: Nonempty
 
     @model_validator(mode="after")
-    def valid_labels(self):
+    def valid_labels(self) -> Self:
+        """Verify that each labeled target matches a supplied neighbor revision."""
         neighbors = {hit.memory.id: hit.memory for hit in self.neighbors}
         if len(neighbors) != len(self.neighbors) or self.memory.id in neighbors:
             raise ValueError(
                 "case requires unique neighbor IDs distinct from incoming memory"
             )
         for decision in self.acceptable:
-            if decision.action == "create":
+            if isinstance(decision, Create):
                 continue
             target = neighbors.get(decision.target_id)
             if target is None or target.revision != decision.expected_revision:
@@ -109,15 +118,17 @@ async def evaluate_reconciliation(
             status, error = "timeout", "TimeoutError"
         except ValidationError:
             status, error = "invalid", "ValidationError"
-        except Exception as exc:  # noqa: BLE001 — provider failure is an evaluation outcome
+        except Exception as exc:  # noqa: BLE001
             status, error = "error", type(exc).__name__
         else:
             expected = [label.model_dump(mode="json") for label in case.acceptable]
             results.append(
                 DecisionResult(
-                    status="correct"
-                    if decision.model_dump(mode="json") in expected
-                    else "incorrect",
+                    status=(
+                        "correct"
+                        if decision.model_dump(mode="json") in expected
+                        else "incorrect"
+                    ),
                     case_id=case.id,
                     elapsed_ms=(time.perf_counter() - started) * 1000,
                     decision=decision,
