@@ -69,3 +69,6 @@ website/node_modules/
 *.db
 *.db-wal
 *.db-shm
+
+# Local workspace tooling
+.devws/
