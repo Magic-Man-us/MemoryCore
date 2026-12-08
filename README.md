@@ -188,7 +188,8 @@ and system prompts.
 
 [`ConversationMemory`](docs/conversation-memory.md) builds on it for chat: each user
 message is matched against the index before the reply, and after the reply a relevance
-gate (OpenAI's Decisions API, or any classifier) selects, ranks, and stores the parts of
-the exchange worth keeping. Run `uv run python examples/conversation_memory.py` offline.
+gate (OpenAI's Decisions API, or any classifier) selects and ranks the parts of the
+exchange worth keeping, and queues them as findings on the same durable write path as
+task capture. Run `uv run python examples/conversation_memory.py` offline.
 
 [Session performance](docs/session-performance.md) records concurrency, retrieval, and cache-residency baselines.

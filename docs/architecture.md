@@ -20,6 +20,26 @@ flowchart TD
     Rank --> Result["Typed selected results"]
 ```
 
+## Write path
+
+Every automatic write enters through one pipeline:
+
+```mermaid
+flowchart LR
+    Task["task.record_finding / complete"] --> Events["Idempotent event log"]
+    Claude["ClaudeMemoryAgent"] --> Events
+    Chat["ConversationMemory (relevance gate)"] --> Events
+    Events --> Jobs["Durable capture jobs"]
+    Jobs --> Worker["Leased worker"]
+    Worker --> Reconcile["Reconcile + review policy"]
+    Reconcile --> SQL2["SQLite records and revisions"]
+```
+
+Integrations decide what is worth recording; none of them writes memory. The worker
+embeds, reconciles, applies `MaintenancePolicy`, and commits each finding with its job
+acknowledgement in one transaction. `MemoryService.remember` remains the explicit,
+host-called write for records the host authors itself, such as a stated preference.
+
 `operation` discriminates requests; `kind` discriminates memory variants; `op` discriminates
 filter nodes. Reused TypeAdapters validate boundaries. Hydration validates each changed
 record once; a warm query does not reconstruct 50,000 Pydantic models.
