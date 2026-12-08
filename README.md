@@ -186,4 +186,9 @@ Existing persistent Claude, OpenAI, and local conversations can use the provider
 and supporting memory under a caller-measured token budget, while retaining their clients
 and system prompts.
 
+[`ConversationMemory`](docs/conversation-memory.md) builds on it for chat: each user
+message is matched against the index before the reply, and after the reply a relevance
+gate (OpenAI's Decisions API, or any classifier) selects, ranks, and stores the parts of
+the exchange worth keeping. Run `uv run python examples/conversation_memory.py` offline.
+
 [Session performance](docs/session-performance.md) records concurrency, retrieval, and cache-residency baselines.

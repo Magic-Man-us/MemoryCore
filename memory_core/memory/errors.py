@@ -25,3 +25,7 @@ class ContextRequiredError(MemoryError):
 
 class ContextBudgetError(SchemaError):
     """Mandatory memory context exceeds the caller's explicit budget."""
+
+
+class RelevanceError(MemoryError):
+    """A relevance gate returned an invalid, incomplete, or mismatched judgment."""

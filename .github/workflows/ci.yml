@@ -67,21 +67,21 @@ jobs:
       - name: Install
         run: |
           uv venv
-          uv pip install -e ".[dev,mcp,claude,ann]"
+          uv pip install -e ".[dev,mcp,claude,ann,openai]"
           uv run maturin develop --uv
 
       - name: Tests
-        run: uv run --extra dev --extra mcp --extra claude --extra ann pytest -q
+        run: uv run --extra dev --extra mcp --extra claude --extra ann --extra openai pytest -q
 
       - name: Type check
-        run: uv run --extra dev --extra mcp --extra claude --extra ann pyright
+        run: uv run --extra dev --extra mcp --extra claude --extra ann --extra openai pyright
 
       - name: Lint
-        run: uv run --extra dev --extra mcp --extra claude --extra ann ruff check
+        run: uv run --extra dev --extra mcp --extra claude --extra ann --extra openai ruff check
 
       - name: Examples
         working-directory: ${{ runner.temp }}
         run: |
-          for example in typed_memory task_lifecycle; do
+          for example in typed_memory task_lifecycle conversation_memory; do
             uv run --project "$GITHUB_WORKSPACE" python "$GITHUB_WORKSPACE/examples/$example.py"
           done

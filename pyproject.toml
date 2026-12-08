@@ -41,6 +41,9 @@ ai = [
 mcp = [
     "mcp>=2.3,<3",
 ]
+openai = [
+    "openai>=3.66,<4",
+]
 claude = [
     "claude-agent-sdk>=0.2.176,<0.3",
     "mcp>=2.3,<3",

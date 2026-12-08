@@ -94,15 +94,18 @@ def _revisions(
     return {memory.id: memory.revision for memory in memories}
 
 
-def _same(
-    left: _Pending, context: TaskContext, prepared: ContextResponse, query: str | None
-) -> bool:
+def _delivered(hits: list[MemoryHit] | tuple[MemoryHit, ...]) -> set[tuple[str, int]]:
+    return {(hit.memory.id, hit.memory.revision) for hit in hits}
+
+
+def _same(left: _Pending, context: TaskContext, prepared: ContextResponse) -> bool:
+    # Another query that selects the same memory revisions adds nothing to a session
+    # that already holds them; scores and order vary with the query and are not content.
     return (
         left.context == context
-        and left.query == query
         and left.full.preferences.effective == prepared.preferences.effective
         and left.full.preferences.conflicts == prepared.preferences.conflicts
-        and left.supporting == tuple(prepared.supporting)
+        and _delivered(left.supporting) == _delivered(prepared.supporting)
     )
 
 
@@ -148,7 +151,7 @@ class SessionContext:
                 prefix=_CONTEXT_PREFIX,
             )
             unchanged = previous is not None and _same(
-                previous, context, rendering.prepared, request.query
+                previous, context, rendering.prepared
             )
             response = SessionContextResponse(
                 context=context,
