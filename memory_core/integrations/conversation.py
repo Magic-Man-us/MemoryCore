@@ -293,6 +293,7 @@ class ConversationMemory:
     ) -> None:
         if memory.service.embedder is None:
             raise ValueError("conversation memory requires a configured Embedder")
+        self._embedder = memory.service.embedder
         self.session = SessionContext(
             memory, owner_id=owner_id, count_tokens=count_tokens
         )
@@ -403,9 +404,38 @@ class ConversationMemory:
         try:
             if selected:
                 await self._begin(context)
+            vectors: dict[int, list[float]] = {}
+            if selected and isinstance(self.policy, CapturePolicy):
+                events = {
+                    segment.index: f"conversation:{exchange.turn_id}:{segment.index}"
+                    for segment, _ in selected
+                }
+                replayed = await asyncio.to_thread(
+                    self._memory.queue.finding_events,
+                    self._owner_id,
+                    context.task_id,
+                    list(events.values()),
+                )
+                fresh = [
+                    segment
+                    for segment, _ in selected
+                    if events[segment.index] not in replayed
+                ]
+                if fresh:
+                    batch = await self._embedder.embed(
+                        [segment.text for segment in fresh]
+                    )
+                    if len(batch) != len(fresh):
+                        raise RelevanceError(
+                            "embedder must return one vector per segment"
+                        )
+                    vectors = {
+                        segment.index: vector
+                        for segment, vector in zip(fresh, batch, strict=True)
+                    }
             for position, (segment, verdict) in enumerate(selected):
                 result = await self._capture_segment(
-                    context, exchange, segment, verdict
+                    context, exchange, segment, verdict, vectors.get(segment.index)
                 )
                 results.append(result)
                 del pending[position]
@@ -431,6 +461,7 @@ class ConversationMemory:
         exchange: Exchange,
         segment: Segment,
         verdict: RelevanceVerdict,
+        embedding: list[float] | None,
     ) -> JudgedSegment:
         event_id = f"conversation:{exchange.turn_id}:{segment.index}"
         metadata = None
@@ -442,16 +473,13 @@ class ConversationMemory:
                         owner_id=self._owner_id,
                     )
                 self._fields_ready = True
-            replay = await asyncio.to_thread(
-                self._memory.queue.has_finding_event,
-                self._owner_id,
-                context.task_id,
-                event_id,
-            )
-            if not replay:
+            if embedding is not None:
                 recalled = await self._memory.call(
                     RecallRequest(
-                        query=segment.text, project_id=context.project_id, limit=1
+                        query=segment.text,
+                        project_id=context.project_id,
+                        limit=1,
+                        embedding=embedding,
                     ),
                     owner_id=self._owner_id,
                 )
@@ -474,7 +502,7 @@ class ConversationMemory:
         )
         if metadata is not None:
             job = await self._memory.worker.run_capture(
-                owner_id=self._owner_id, job_id=job_id
+                owner_id=self._owner_id, job_id=job_id, embedding=embedding
             )
             if job.status == JobStatus.DONE and isinstance(job.result, CaptureApplied):
                 outcome = (

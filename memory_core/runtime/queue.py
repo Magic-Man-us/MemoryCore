@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from memory_core.memory.errors import ConflictError
 from memory_core.memory.models import TaskContext
@@ -171,18 +171,21 @@ class Queue:
         )
         return job_id
 
-    def has_finding_event(self, owner: str, task_id: str, event_id: str) -> bool:
-        """Check whether a finding has already entered the worker's replay path."""
+    def finding_events(
+        self, owner: str, task_id: str, event_ids: list[str]
+    ) -> set[str]:
+        """Return finding IDs that have entered the worker's replay path."""
+        query = text("""SELECT id FROM memory_events WHERE owner=:o AND task_id=:t AND id IN :ids
+                        UNION SELECT id FROM memory_event_archives
+                        WHERE owner=:o AND task_id=:t AND id IN :ids""").bindparams(
+            bindparam("ids", expanding=True)
+        )
         with self.service.store.read_transaction(owner) as session:
-            return (
-                session.execute(
-                    text("""SELECT 1 FROM memory_events WHERE owner=:o AND task_id=:t AND id=:id
-                        UNION ALL SELECT 1 FROM memory_event_archives
-                        WHERE owner=:o AND task_id=:t AND id=:id LIMIT 1"""),
-                    {"o": owner, "t": task_id, "id": "finding:" + event_id},
-                ).first()
-                is not None
+            rows = session.execute(
+                query,
+                {"o": owner, "t": task_id, "ids": ["finding:" + e for e in event_ids]},
             )
+            return {event.removeprefix("finding:") for event in rows.scalars()}
 
     def schedule_dream(self, session: Session, owner: str) -> None:
         state = self.service.store.state(session, owner)

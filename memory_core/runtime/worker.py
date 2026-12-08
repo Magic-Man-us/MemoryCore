@@ -93,7 +93,9 @@ class Worker:
                 )
 
                 def next_owner() -> str | None:
-                    with (self.service.store.db.session_scope() as session,):
+                    with (
+                        self.service.store.db.session_scope() as session,
+                    ):
                         return session.execute(
                             text(
                                 "SELECT owner FROM memory_owners WHERE owner>:o ORDER BY owner LIMIT 1"
@@ -112,7 +114,9 @@ class Worker:
         await self._run_claim(claim)
         return True
 
-    async def run_capture(self, *, owner_id: str, job_id: str) -> JobView:
+    async def run_capture(
+        self, *, owner_id: str, job_id: str, embedding: list[float] | None = None
+    ) -> JobView:
         """Process only the named capture, waiting boundedly for an existing lease.
 
         Retry backoff and review decisions remain durable queue states. A caller
@@ -127,7 +131,7 @@ class Worker:
                 self.queue.claim, owner_id, job_id=job_id, kind=JobKind.CAPTURE
             )
             if claim is not None:
-                await self._run_claim(claim)
+                await self._run_claim(claim, embedding=embedding)
                 return await asyncio.to_thread(self.queue.capture_job, owner_id, job_id)
             job = await asyncio.to_thread(self.queue.capture_job, owner_id, job_id)
             remaining = deadline - time.monotonic()
@@ -135,11 +139,13 @@ class Worker:
                 return job
             await asyncio.sleep(min(self.policy.poll_seconds, 0.05, remaining))
 
-    async def _run_claim(self, claim: Claim) -> None:
+    async def _run_claim(
+        self, claim: Claim, *, embedding: list[float] | None = None
+    ) -> None:
         try:
             async with asyncio.timeout(self.policy.job_timeout_seconds):
                 if claim.kind == JobKind.CAPTURE:
-                    await self._capture(claim)
+                    await self._capture(claim, embedding=embedding)
                 else:
                     await self._dream(claim)
         except ReviewNeeded as exc:
@@ -165,7 +171,9 @@ class Worker:
                     self.queue, session, claim, DreamPlan.model_validate(result["plan"])
                 )
 
-    async def _capture(self, claim: Claim) -> None:
+    async def _capture(
+        self, claim: Claim, *, embedding: list[float] | None = None
+    ) -> None:
         def load_task() -> TaskResponse:
             with (
                 self.service._owner_lock(claim.owner),
@@ -208,6 +216,7 @@ class Worker:
         )
         request = RememberRequest(
             memory=memory,
+            embedding=embedding,
             decision=approval["decision"] if approval else None,
             expected_generation=approval["generation"] if approval else None,
         )
