@@ -99,7 +99,9 @@ taxonomy is baked into the runtime. Provider modules define the callback protoco
 Context-manager exit does **not** imply success. An exception leaves the task
 resumable. A host may explicitly report failed/cancelled outcomes. Supported
 findings captured before failure survive. Completion replay is idempotent when the
-same content is supplied; changed completion is rejected. For finding retries,
+same content is supplied. It returns the original job IDs in finding order, with
+the outcome job last, even after retention archives the events. Changed completion
+is rejected. For finding retries,
 reuse both the event ID and the original finding, including evidence timestamps.
 
 ## Knowledge resolution

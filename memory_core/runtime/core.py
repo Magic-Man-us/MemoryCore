@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Self, TypedDict, Unpack, overload
 
 from pydantic import BaseModel
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from memory_core.memory.errors import ConflictError, ContextRequiredError, SchemaError
 from memory_core.memory.metadata import Registry
@@ -465,18 +465,22 @@ class MemoryCore:
             if old is not None:
                 if old != serialized:
                     raise ConflictError("task completion is immutable")
-                ids = (
-                    session.execute(
-                        text(
-                            """SELECT job_id FROM memory_events
-                    WHERE owner=:o AND task_id=:t AND (id='outcome' OR id LIKE 'completion:%') ORDER BY id"""
-                        ),
-                        {"o": owner, "t": request.task_id},
-                    )
-                    .scalars()
-                    .all()
+                event_ids = [f"completion:{i}" for i in range(len(request.findings))]
+                event_ids.append("outcome")
+                lookup = text(
+                    """SELECT id, job_id FROM memory_events
+                       WHERE owner=:o AND task_id=:t AND id IN :ids
+                       UNION ALL
+                       SELECT id, job_id FROM memory_event_archives
+                       WHERE owner=:o AND task_id=:t AND id IN :ids"""
+                ).bindparams(bindparam("ids", expanding=True))
+                rows = session.execute(
+                    lookup, {"o": owner, "t": request.task_id, "ids": event_ids}
                 )
-                return CaptureResponse(job_ids=list(ids))
+                jobs_by_event = {event_id: job_id for event_id, job_id in rows}
+                return CaptureResponse(
+                    job_ids=[jobs_by_event[key] for key in event_ids]
+                )
             if request.outcome.status == OutcomeStatus.SUCCEEDED:
                 self.assert_gaps(session, owner, request.task_id)
             jobs = [
