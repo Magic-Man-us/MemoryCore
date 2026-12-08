@@ -6,6 +6,8 @@ them, and the selected ones are recorded as findings on the conversation's task.
 
 This module selects; it never writes memory. The runtime queue and worker stay the
 only write path, so reconciliation, review policy, retries, and replay are theirs.
+`CapturePolicy` (the default) also runs each selected job before returning, so the
+memory is searchable at once; `SelectionPolicy` returns after enqueueing.
 """
 
 from __future__ import annotations
@@ -14,17 +16,16 @@ import asyncio
 import hashlib
 import json
 import re
-import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Protocol
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 from pydantic import AwareDatetime, Field, TypeAdapter, computed_field
-from sqlalchemy import text
 
-from memory_core.memory.errors import ConflictError, RelevanceError
+from memory_core.memory.errors import RelevanceError
 from memory_core.memory.models import (
     Create,
     FieldDefinition,
@@ -39,7 +40,6 @@ from memory_core.runtime.core import MemoryCore
 from memory_core.runtime.models import (
     BeginTaskRequest,
     CaptureApplied,
-    CaptureResponse,
     Evidence,
     Finding,
     JobStatus,
@@ -64,6 +64,9 @@ MAX_KNOWN_NOTES = 64
 _QUERY_LIMIT = 4096
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _WORD = re.compile(r"\w")
+# Immediate captures of one owner run one at a time in this process, so a segment's
+# duplicate check sees the memory an earlier concurrent turn just wrote.
+_IMMEDIATE: WeakKeyDictionary[MemoryCore, dict[str, asyncio.Lock]] = WeakKeyDictionary()
 
 
 SPEAKER_FIELD = FieldDefinition(
@@ -88,6 +91,7 @@ class SegmentOutcome(StrEnum):
     MERGED = "merged"
     DUPLICATE = "duplicate"
     QUEUED = "queued"
+    PROPOSED = "proposed"
     IRRELEVANT = "irrelevant"
     RANKED_OUT = "ranked_out"
     FAILED = "failed"
@@ -128,6 +132,7 @@ class _ConversationPolicy(Model):
     min_relevance: Probability = 0.6
     max_segment_chars: int = Field(default=800, ge=64, le=4096)
     max_segments: int = Field(default=48, ge=1, le=MAX_GATED_SEGMENTS)
+    max_known: int = Field(default=16, ge=0, le=MAX_KNOWN_NOTES)
     capture_user: bool = True
     capture_assistant: bool = True
     gate_timeout_seconds: float = Field(default=10.0, gt=0, le=300)
@@ -137,7 +142,6 @@ class SelectionPolicy(_ConversationPolicy):
     """Queue selected findings for background reconciliation."""
 
     max_selected: int = Field(default=8, ge=1, le=MAX_GATED_SEGMENTS)
-    max_known: int = Field(default=16, ge=0, le=MAX_KNOWN_NOTES)
 
 
 class CapturePolicy(_ConversationPolicy):
@@ -150,11 +154,6 @@ class CapturePolicy(_ConversationPolicy):
     def max_selected(self) -> int:
         """Number of selected segments allowed per exchange."""
         return self.max_saved
-
-    @property
-    def max_known(self) -> int:
-        """Maximum recalled notes supplied to the relevance gate."""
-        return 16
 
 
 class TurnRequest(Model):
@@ -179,8 +178,9 @@ class JudgedSegment(Model):
     relevance: Probability
     importance: Probability
     outcome: SegmentOutcome
-    # The capture job that will reconcile a queued segment into memory.
+    # The capture job that reconciles a recorded segment into memory.
     job_id: str | None = None
+    # The memory a saved or merged segment wrote, or the one a duplicate repeats.
     memory_id: str | None = None
 
 
@@ -345,7 +345,10 @@ class ConversationMemory:
     async def capture(
         self, context: TaskContext, exchange: Exchange, *, known: Sequence[str] = ()
     ) -> ExchangeReport:
-        """Judge one exchange and queue the selected segments as findings."""
+        """Judge one exchange and record the selected segments as findings.
+
+        Under `CapturePolicy` each finding's job also runs before this returns.
+        """
         # Frozen models can contain mutable containers. Snapshot task attributes
         # before awaiting providers so the digest and findings use identical input.
         context = TaskContext.model_validate(context.model_dump())
@@ -405,56 +408,27 @@ class ConversationMemory:
             ).encode()
         ).hexdigest()
 
-        def resolve(candidate: str | None = None) -> dict[int, RelevanceVerdict] | None:
-            with (
-                self._memory.service._owner_lock(self._owner_id),
-                self._memory.queue.transaction(self._owner_id) as session,
-            ):
-                values = {
-                    "owner": self._owner_id,
-                    "task": context.task_id,
-                    "turn": exchange.turn_id,
-                }
-                if candidate is not None:
-                    session.execute(
-                        text(
-                            """INSERT OR IGNORE INTO memory_conversation_selections
-                        (owner,task_id,turn_id,identity,verdicts,created_at)
-                        VALUES (:owner,:task,:turn,:identity,:verdicts,:created)"""
-                        ),
-                        dict(
-                            values,
-                            identity=identity,
-                            verdicts=candidate,
-                            created=time.time(),
-                        ),
-                    )
-                row = session.execute(
-                    text(
-                        """SELECT identity,verdicts FROM memory_conversation_selections
-                    WHERE owner=:owner AND task_id=:task AND turn_id=:turn"""
-                    ),
-                    values,
-                ).one_or_none()
-                if row is None:
-                    return None
-                if row[0] != identity:
-                    raise ConflictError("conversation turn reused with different input")
-                if row[1] is None:
-                    raise ConflictError("conversation turn replay window expired")
-                return {
-                    verdict.index: verdict
-                    for verdict in VERDICTS_ADAPTER.validate_json(row[1])
-                }
+        async def stored(candidate: str | None = None) -> str | None:
+            return await asyncio.to_thread(
+                self._memory.queue.conversation_selection,
+                self._owner_id,
+                context.task_id,
+                exchange.turn_id,
+                identity,
+                candidate,
+            )
 
-        saved = await asyncio.to_thread(resolve)
-        if saved is not None:
-            return saved
-        judged = await self._judge(segments, known) if segments else {}
-        serialized = VERDICTS_ADAPTER.dump_json(list(judged.values())).decode()
-        saved = await asyncio.to_thread(resolve, serialized)
-        assert saved is not None
-        return saved
+        saved = await stored()
+        if saved is None:
+            judged = await self._judge(segments, known) if segments else {}
+            saved = await stored(
+                VERDICTS_ADAPTER.dump_json(list(judged.values())).decode()
+            )
+        if saved is None:
+            raise RelevanceError("conversation selection was not stored")
+        return {
+            verdict.index: verdict for verdict in VERDICTS_ADAPTER.validate_json(saved)
+        }
 
     async def _capture(
         self,
@@ -548,17 +522,30 @@ class ConversationMemory:
         verdict: RelevanceVerdict,
         embedding: list[float] | None,
     ) -> JudgedSegment:
+        if not self._fields_ready:
+            # Idempotent for an identical definition; a different one fails explicitly.
+            for definition in (SPEAKER_FIELD, IMPORTANCE_FIELD):
+                await self._memory.call(
+                    RegisterFieldRequest(definition=definition),
+                    owner_id=self._owner_id,
+                )
+            self._fields_ready = True
+        # The event ID makes a retried exchange return its original job.
         event_id = f"conversation:{exchange.turn_id}:{segment.index}"
-        metadata = None
-        if isinstance(self.policy, CapturePolicy):
-            if not self._fields_ready:
-                for definition in (SPEAKER_FIELD, IMPORTANCE_FIELD):
-                    await self._memory.call(
-                        RegisterFieldRequest(definition=definition),
-                        owner_id=self._owner_id,
-                    )
-                self._fields_ready = True
-            if embedding is not None:
+        if not isinstance(self.policy, CapturePolicy):
+            job_id = await self._record(context, exchange, segment, verdict, event_id)
+            return _result(segment, verdict, SegmentOutcome.QUEUED, job_id)
+        locks = _IMMEDIATE.setdefault(self._memory, {})
+        async with locks.setdefault(self._owner_id, asyncio.Lock()):
+            # A concurrent capture of this same exchange may have recorded the event
+            # while this one waited; that is a replay, not a duplicate of itself.
+            replayed = embedding is None or await asyncio.to_thread(
+                self._memory.queue.finding_events,
+                self._owner_id,
+                context.task_id,
+                [event_id],
+            )
+            if not replayed:
                 recalled = await self._memory.call(
                     RecallRequest(
                         query=segment.text,
@@ -578,59 +565,53 @@ class ConversationMemory:
                         SegmentOutcome.DUPLICATE,
                         memory_id=recalled.hits[0].memory.id,
                     )
-            metadata = {
-                "speaker": segment.speaker.value,
-                "importance": round(verdict.importance, 4),
-            }
-        job_id = await self._record(
-            context.task_id, exchange, segment, event_id, metadata
-        )
-        if metadata is not None:
+            job_id = await self._record(context, exchange, segment, verdict, event_id)
             job = await self._memory.worker.run_capture(
                 owner_id=self._owner_id, job_id=job_id, embedding=embedding
             )
-            if job.status == JobStatus.DONE and isinstance(job.result, CaptureApplied):
-                outcome = (
-                    SegmentOutcome.SAVED
-                    if isinstance(job.result.decision, Create)
-                    else SegmentOutcome.MERGED
-                )
-                return _result(segment, verdict, outcome, job_id, job.result.memory_id)
-            if job.status in (JobStatus.REJECTED, JobStatus.FAILED):
-                return _result(segment, verdict, SegmentOutcome.FAILED, job_id)
+        if job.status == JobStatus.DONE and isinstance(job.result, CaptureApplied):
+            outcome = (
+                SegmentOutcome.SAVED
+                if isinstance(job.result.decision, Create)
+                else SegmentOutcome.MERGED
+            )
+            return _result(segment, verdict, outcome, job_id, job.result.memory_id)
+        if job.status == JobStatus.PROPOSED:
+            return _result(segment, verdict, SegmentOutcome.PROPOSED, job_id)
+        if job.status in (JobStatus.REJECTED, JobStatus.FAILED):
+            return _result(segment, verdict, SegmentOutcome.FAILED, job_id)
         return _result(segment, verdict, SegmentOutcome.QUEUED, job_id)
 
     async def _record(
         self,
-        task_id: str,
+        context: TaskContext,
         exchange: Exchange,
         segment: Segment,
+        verdict: RelevanceVerdict,
         event_id: str,
-        metadata: dict[str, str | float] | None,
     ) -> str:
-        request = RecordFindingRequest(
-            task_id=task_id,
-            event_id=event_id,
-            finding=Finding(
-                statement=segment.text,
-                evidence=[
-                    Evidence(
-                        id=event_id,
-                        uri=f"conversation:{exchange.turn_id}:{segment.speaker.value}:{segment.index}",
-                        excerpt=segment.text,
-                        observed_at=exchange.occurred_at,
-                    )
-                ],
+        response = await self._memory.record_finding(
+            RecordFindingRequest(
+                task_id=context.task_id,
+                event_id=event_id,
+                finding=Finding(
+                    statement=segment.text,
+                    evidence=[
+                        Evidence(
+                            id=event_id,
+                            uri=f"conversation:{exchange.turn_id}:{segment.speaker.value}:{segment.index}",
+                            excerpt=segment.text,
+                            observed_at=exchange.occurred_at,
+                        )
+                    ],
+                ),
             ),
+            owner_id=self._owner_id,
+            metadata={
+                SPEAKER_FIELD.name: segment.speaker.value,
+                IMPORTANCE_FIELD.name: round(verdict.importance, 4),
+            },
         )
-        if metadata is None:
-            response = await self._memory.call(request, owner_id=self._owner_id)
-        else:
-            response = await asyncio.to_thread(
-                self._memory._record, request, self._owner_id, capture_metadata=metadata
-            )
-        if not isinstance(response, CaptureResponse):
-            raise TypeError("record_finding returned an unexpected response")
         return response.job_ids[0]
 
 

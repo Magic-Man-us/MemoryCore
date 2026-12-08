@@ -52,7 +52,7 @@ from .queue import Queue, canonical
 from .worker import Worker
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
     from pathlib import Path
     from types import TracebackType
 
@@ -341,6 +341,25 @@ class MemoryCore:
                 update={"request_schema": REQUEST_ADAPTER.json_schema()}
             )
         return response
+
+    async def record_finding(
+        self,
+        request: RecordFindingRequest,
+        *,
+        owner_id: str,
+        metadata: Mapping[str, str | float],
+    ) -> CaptureResponse:
+        """Record a finding and merge trusted host metadata into its captured memory.
+
+        Host-only: `metadata` is not part of the request schema, so a model that is
+        given the record_finding operation cannot set it.
+        """
+        if not owner_id:
+            raise ValueError("authenticated owner must be nonempty")
+        request = RecordFindingRequest.model_validate(request.model_dump(mode="json"))
+        return await asyncio.to_thread(
+            self._record, request, owner_id, capture_metadata=dict(metadata)
+        )
 
     async def _begin(self, request: BeginTaskRequest, owner: str) -> TaskResponse:
         def existing() -> TaskResponse | None:

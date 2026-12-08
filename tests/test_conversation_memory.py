@@ -230,7 +230,11 @@ async def test_captured_memory_carries_the_task_attributes(memory):
         memory, "packages", filter=Eq(field="language", value="python"), limit=10
     )
     assert [hit.memory.summary for hit in hits] == [UV]
-    assert hits[0].memory.metadata == {"language": "python"}
+    assert hits[0].memory.metadata == {
+        "language": "python",
+        "speaker": "user",
+        "importance": 1.0,
+    }
 
 
 async def test_next_turn_recalls_what_the_previous_turn_captured(memory):

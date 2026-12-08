@@ -179,6 +179,8 @@ async def maintain(runtime: MemoryCore, owner_id: str) -> RetentionResult:
             counts["archived_events"] = len(events)
             # Keep a small identity tombstone: an expired turn must never rerun its
             # gate and select previously unrecorded segments during a late retry.
+            # A closed task waits for all of its jobs. An open conversation never
+            # closes, so each of its turns waits only for that turn's own jobs.
             session.execute(
                 text(
                     """UPDATE memory_conversation_selections SET verdicts=NULL
@@ -187,12 +189,17 @@ async def maintain(runtime: MemoryCore, owner_id: str) -> RetentionResult:
                     LEFT JOIN memory_tasks t ON t.owner=s.owner AND t.id=s.task_id
                     WHERE s.owner=:o AND s.verdicts IS NOT NULL
                     AND s.created_at<:cutoff
-                    AND (t.id IS NULL OR t.completion IS NOT NULL)
                     AND NOT EXISTS (SELECT 1 FROM memory_jobs j
                         LEFT JOIN memory_job_retention r ON r.owner=j.owner AND r.id=j.id
                         WHERE j.owner=s.owner AND j.task_id=s.task_id
                         AND (j.status!='done' OR r.completed_at IS NULL
-                            OR r.completed_at>=:cutoff))
+                            OR r.completed_at>=:cutoff)
+                        AND (t.completion IS NOT NULL OR EXISTS (
+                            SELECT 1 FROM memory_events e
+                            WHERE e.owner=j.owner AND e.task_id=j.task_id
+                            AND e.job_id=j.id
+                            AND substr(e.id,1,length(:prefix)+length(s.turn_id)+1)
+                                =:prefix||s.turn_id||':')))
                     ORDER BY s.created_at LIMIT :n
                 )"""
                 ),
@@ -200,6 +207,7 @@ async def maintain(runtime: MemoryCore, owner_id: str) -> RetentionResult:
                     "o": owner_id,
                     "cutoff": now - policy.event_replay_days * 86400,
                     "n": policy.batch_size,
+                    "prefix": "finding:conversation:",
                 },
             )
         return RetentionResult(**counts)
