@@ -11,7 +11,10 @@ only write path, so reconciliation, review policy, retries, and replay are their
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import re
+import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -19,8 +22,9 @@ from typing import Annotated, Protocol
 from uuid import uuid4
 
 from pydantic import AwareDatetime, Field, TypeAdapter, computed_field
+from sqlalchemy import text
 
-from memory_core.memory.errors import RelevanceError
+from memory_core.memory.errors import ConflictError, RelevanceError
 from memory_core.memory.models import (
     Create,
     FieldDefinition,
@@ -307,7 +311,7 @@ class ConversationMemory:
         self._memory = memory
         self._owner_id = owner_id
         self._gate = gate
-        self._begun: set[str] = set()
+        self._begun: dict[str, tuple[str, str]] = {}
 
     async def before_reply(self, request: TurnRequest) -> SessionContextResponse:
         """Recall for this message. Prepend `.text` to the prompt when nonempty."""
@@ -346,11 +350,11 @@ class ConversationMemory:
         segments, unjudged = split_segments(exchange, self.policy)
         results: list[JudgedSegment] = []
         error: str | None = None
-        if segments:
-            try:
-                await self._capture(context, exchange, segments, known, results)
-            except Exception as exc:  # noqa: BLE001 — capture must not fail a delivered reply
-                error = type(exc).__name__
+        try:
+            await self._capture(context, exchange, segments, known, results)
+        # Capture must not fail a delivered reply.
+        except Exception as exc:  # noqa: BLE001
+            error = type(exc).__name__
         return ExchangeReport(
             turn_id=exchange.turn_id,
             segments=sorted(results, key=lambda item: item.segment.index),
@@ -375,6 +379,80 @@ class ConversationMemory:
             raise RelevanceError("gate must judge every supplied segment exactly once")
         return verdicts
 
+    async def _selection(
+        self,
+        context: TaskContext,
+        exchange: Exchange,
+        segments: list[Segment],
+        known: Sequence[str],
+    ) -> dict[int, RelevanceVerdict]:
+        """Persist the first successful judgment so retries cannot select new facts."""
+        identity = hashlib.sha256(
+            json.dumps(
+                {
+                    "context": context.model_dump(mode="json"),
+                    "objective": self.objective,
+                    "exchange": exchange.model_dump(mode="json"),
+                    "segments": [item.model_dump(mode="json") for item in segments],
+                    "min_relevance": self.policy.min_relevance,
+                    "max_selected": self.policy.max_selected,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+
+        def resolve(candidate: str | None = None) -> dict[int, RelevanceVerdict] | None:
+            with (
+                self._memory.service._owner_lock(self._owner_id),
+                self._memory.queue.transaction(self._owner_id) as session,
+            ):
+                values = {
+                    "owner": self._owner_id,
+                    "task": context.task_id,
+                    "turn": exchange.turn_id,
+                }
+                if candidate is not None:
+                    session.execute(
+                        text(
+                            """INSERT OR IGNORE INTO memory_conversation_selections
+                        (owner,task_id,turn_id,identity,verdicts,created_at)
+                        VALUES (:owner,:task,:turn,:identity,:verdicts,:created)"""
+                        ),
+                        dict(
+                            values,
+                            identity=identity,
+                            verdicts=candidate,
+                            created=time.time(),
+                        ),
+                    )
+                row = session.execute(
+                    text(
+                        """SELECT identity,verdicts FROM memory_conversation_selections
+                    WHERE owner=:owner AND task_id=:task AND turn_id=:turn"""
+                    ),
+                    values,
+                ).one_or_none()
+                if row is None:
+                    return None
+                if row[0] != identity:
+                    raise ConflictError("conversation turn reused with different input")
+                if row[1] is None:
+                    raise ConflictError("conversation turn replay window expired")
+                return {
+                    verdict.index: verdict
+                    for verdict in VERDICTS_ADAPTER.validate_json(row[1])
+                }
+
+        saved = await asyncio.to_thread(resolve)
+        if saved is not None:
+            return saved
+        judged = await self._judge(segments, known) if segments else {}
+        serialized = VERDICTS_ADAPTER.dump_json(list(judged.values())).decode()
+        saved = await asyncio.to_thread(resolve, serialized)
+        assert saved is not None
+        return saved
+
     async def _capture(
         self,
         context: TaskContext,
@@ -383,7 +461,7 @@ class ConversationMemory:
         known: Sequence[str],
         results: list[JudgedSegment],
     ) -> None:
-        verdicts = await self._judge(segments, known)
+        verdicts = await self._selection(context, exchange, segments, known)
         ranked: list[tuple[Segment, RelevanceVerdict]] = []
         for segment in segments:
             verdict = verdicts[segment.index]
@@ -446,14 +524,18 @@ class ConversationMemory:
             )
 
     async def _begin(self, context: TaskContext) -> None:
-        if context.task_id in self._begun:
+        # Cache the full input, including mutable attribute values, rather than just
+        # the task ID. A changed context or objective must reach begin_task so the
+        # runtime can reject an attempt to reuse another conversation's task.
+        identity = (context.model_dump_json(), self.objective)
+        if self._begun.get(context.task_id) == identity:
             return
         # Idempotent for the same context and objective; a mismatch fails explicitly.
         await self._memory.call(
             BeginTaskRequest(context=context, objective=self.objective),
             owner_id=self._owner_id,
         )
-        self._begun.add(context.task_id)
+        self._begun[context.task_id] = identity
 
     async def _capture_segment(
         self,

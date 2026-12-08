@@ -53,10 +53,12 @@ async def maintain(runtime: MemoryCore, owner_id: str) -> RetentionResult:
             runtime.queue.transaction(owner_id) as session,
         ):
             records = session.execute(
-                text("""SELECT id,payload,embedding FROM memories_v1
+                text(
+                    """SELECT id,payload,embedding FROM memories_v1
                 WHERE owner=:o AND json_extract(payload,'$.status')='superseded'
                 AND julianday(json_extract(payload,'$.updated_at'))<julianday(:cutoff)
-                ORDER BY generation,id LIMIT :n"""),
+                ORDER BY generation,id LIMIT :n"""
+                ),
                 {"o": owner_id, "cutoff": cutoff, "n": policy.batch_size},
             ).all()
             if records:
@@ -86,9 +88,11 @@ async def maintain(runtime: MemoryCore, owner_id: str) -> RetentionResult:
                 counts["archived_memories"] = len(records)
             # Only completed jobs are compacted; failed/review/running work is untouched.
             jobs = session.execute(
-                text("""SELECT j.id,j.kind,j.result FROM memory_jobs j JOIN memory_job_retention r
+                text(
+                    """SELECT j.id,j.kind,j.result FROM memory_jobs j JOIN memory_job_retention r
                 ON r.owner=j.owner AND r.id=j.id WHERE j.owner=:o AND j.status='done'
-                AND r.compacted=0 AND r.completed_at<:cutoff ORDER BY r.completed_at,j.id LIMIT :n"""),
+                AND r.compacted=0 AND r.completed_at<:cutoff ORDER BY r.completed_at,j.id LIMIT :n"""
+                ),
                 {
                     "o": owner_id,
                     "cutoff": now - policy.completed_job_days * 86400,
@@ -135,7 +139,8 @@ async def maintain(runtime: MemoryCore, owner_id: str) -> RetentionResult:
                 )
             counts["compacted_jobs"] = len(jobs)
             events = session.execute(
-                text("""SELECT e.task_id,e.id,e.job_id,e.payload FROM memory_events e
+                text(
+                    """SELECT e.task_id,e.id,e.job_id,e.payload FROM memory_events e
                 JOIN memory_jobs j ON j.owner=e.owner AND j.id=e.job_id
                 JOIN memory_job_retention r ON r.owner=j.owner AND r.id=j.id
                 JOIN memory_tasks t ON t.owner=e.owner AND t.id=e.task_id
@@ -143,7 +148,8 @@ async def maintain(runtime: MemoryCore, owner_id: str) -> RetentionResult:
                 AND NOT EXISTS (SELECT 1 FROM memory_jobs u WHERE u.owner=e.owner AND u.task_id=e.task_id AND u.status!='done')
                 AND NOT EXISTS (SELECT 1 FROM memory_gaps g WHERE g.owner=e.owner AND g.task_id=e.task_id AND
                   (g.result IS NULL OR json_extract(g.result,'$.status')!='resolved'))
-                ORDER BY r.completed_at,e.id LIMIT :n"""),
+                ORDER BY r.completed_at,e.id LIMIT :n"""
+                ),
                 {
                     "o": owner_id,
                     "cutoff": now - policy.event_replay_days * 86400,
@@ -171,6 +177,31 @@ async def maintain(runtime: MemoryCore, owner_id: str) -> RetentionResult:
                     {"o": owner_id, "task": task, "id": uid},
                 )
             counts["archived_events"] = len(events)
+            # Keep a small identity tombstone: an expired turn must never rerun its
+            # gate and select previously unrecorded segments during a late retry.
+            session.execute(
+                text(
+                    """UPDATE memory_conversation_selections SET verdicts=NULL
+                WHERE rowid IN (
+                    SELECT s.rowid FROM memory_conversation_selections s
+                    LEFT JOIN memory_tasks t ON t.owner=s.owner AND t.id=s.task_id
+                    WHERE s.owner=:o AND s.verdicts IS NOT NULL
+                    AND s.created_at<:cutoff
+                    AND (t.id IS NULL OR t.completion IS NOT NULL)
+                    AND NOT EXISTS (SELECT 1 FROM memory_jobs j
+                        LEFT JOIN memory_job_retention r ON r.owner=j.owner AND r.id=j.id
+                        WHERE j.owner=s.owner AND j.task_id=s.task_id
+                        AND (j.status!='done' OR r.completed_at IS NULL
+                            OR r.completed_at>=:cutoff))
+                    ORDER BY s.created_at LIMIT :n
+                )"""
+                ),
+                {
+                    "o": owner_id,
+                    "cutoff": now - policy.event_replay_days * 86400,
+                    "n": policy.batch_size,
+                },
+            )
         return RetentionResult(**counts)
 
     return await asyncio.to_thread(run)

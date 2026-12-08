@@ -30,6 +30,10 @@ if TYPE_CHECKING:
     type TransactionGuard = Callable[[Session], None]
 
 DDL = (
+    """CREATE TABLE IF NOT EXISTS memory_conversation_selections (
+        owner TEXT NOT NULL,task_id TEXT NOT NULL,turn_id TEXT NOT NULL,
+        identity TEXT NOT NULL,verdicts TEXT,created_at REAL NOT NULL,
+        PRIMARY KEY(owner,task_id,turn_id))""",
     """CREATE TABLE IF NOT EXISTS memory_job_retention (
         owner TEXT NOT NULL,id TEXT NOT NULL,completed_at REAL NOT NULL,
         compacted INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner,id))""",
