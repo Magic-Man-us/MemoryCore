@@ -27,9 +27,7 @@ from .models import (
     DECISION_ADAPTER,
     MEMORY_ADAPTER,
     REQUEST_ADAPTER,
-    AttachEvidence,
     ContextResponse,
-    Create,
     DreamApplyRequest,
     DreamPlanRequest,
     DreamResponse,
@@ -50,7 +48,7 @@ from .models import (
     TaskContext,
 )
 from .preferences import resolve_preferences
-from .reconciliation import apply_reconciliation, equivalent
+from .reconciliation import apply_reconciliation, conservative_reconciliation
 from .store import Store
 
 if TYPE_CHECKING:
@@ -479,14 +477,7 @@ class MemoryService:
                 )
             )
         if decision is None:
-            decision = Create()
-            # Only exact structured equivalence is merged automatically.
-            for hit in neighbors:
-                if equivalent(memory, hit.memory):
-                    decision = AttachEvidence(
-                        target_id=hit.memory.id, expected_revision=hit.memory.revision
-                    )
-                    break
+            decision = conservative_reconciliation(memory, neighbors)
 
         def persist() -> RememberResponse:
             with (

@@ -109,3 +109,15 @@ async def test_invalid_labels_and_evaluation_configuration_rejected():
         await evaluate_reconciliation(provider, [])
     with pytest.raises(ValueError):
         await evaluate_reconciliation(provider, [cases()[0], cases()[0]])
+
+
+def test_evaluation_rejects_labels_storage_would_refuse():
+    sample = cases()[-1].model_dump(mode="json")
+    target = next(
+        hit["memory"]
+        for hit in sample["neighbors"]
+        if hit["memory"]["id"] == sample["acceptable"][0]["target_id"]
+    )
+    target["scope"] = {"kind": "project", "project_id": "another-project"}
+    with pytest.raises(ValidationError, match="same kind and scope"):
+        ReconciliationCase.model_validate(sample)

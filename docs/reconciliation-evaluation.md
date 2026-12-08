@@ -75,3 +75,23 @@ from your application, record provider/model/prompt versions alongside reports,
 and inspect harmful false merges separately. No universal accuracy threshold is
 silently imposed. Live authenticated Claude behavior and real model reconciliation
 quality remain unverified until those provider evaluations are actually run.
+
+
+## Compare the service default and a model on held-out cases
+
+```sh
+uv run python benchmarks/reconciliation_quality.py --fixture tests/fixtures/reconciliation-heldout.json
+uv run python benchmarks/reconciliation_quality.py --service-default --fixture tests/fixtures/reconciliation-heldout.json
+uv run python benchmarks/reconciliation_quality.py --provider my_evaluation:generate --fixture tests/fixtures/reconciliation-heldout.json
+```
+
+The service default attaches the first structurally equivalent neighbor and creates a
+record otherwise. Read each entry in `wrong_targets` and `wrong_revisions` alongside
+its acceptable decisions. An unexpected `create` can miss a consolidation without
+modifying an existing memory. A revision mismatch is assessed against labels for the
+predicted target. Fixture labels are validated against the service’s target rules.
+
+The [held-out report](benchmarks/reconciliation-heldout.md) records all 24 predictions
+for the service default and the blinded model comparison. Keep semantic changes under
+review until results from the deployed callback on representative, independently
+labeled cases support changing that policy.
