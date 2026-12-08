@@ -79,6 +79,9 @@ jobs:
       - name: Lint
         run: uv run --extra dev --extra mcp --extra claude --extra ann --extra openai ruff check
 
+      - name: Format
+        run: uv run --extra dev --extra mcp --extra claude --extra ann --extra openai ruff format --check
+
       - name: Examples
         working-directory: ${{ runner.temp }}
         run: |

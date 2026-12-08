@@ -30,10 +30,13 @@ import asyncio
 from memory_core import Database, EmbeddingSpec, MemoryService
 from memory_core.memory.models import PreferenceMemory, RememberRequest, TaskContext
 
+
 async def main():
     memory = MemoryService(
         Database("./memory.db"),
-        embedding_spec=EmbeddingSpec(model_id="example-only", revision="1", dimensions=3),
+        embedding_spec=EmbeddingSpec(
+            model_id="example-only", revision="1", dimensions=3
+        ),
     )
     await memory.call(
         RememberRequest(
@@ -54,6 +57,7 @@ async def main():
         owner_id="alice",
     )
     print([(p.preference_key, p.value) for p in preferences.effective])
+
 
 asyncio.run(main())
 ```

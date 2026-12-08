@@ -13,12 +13,14 @@ context = SessionContext(
 )
 
 # Reuse this adapter and the existing provider conversation across turns.
-draft = await context.prepare(SessionContextRequest(
-    context=TaskContext(task_id=session_task_id, project_id=project_id),
-    query=user_text,             # omit for exact preferences only: no embedding
-    max_tokens=2048,             # measured by your supplied tokenizer
-    limit=5,
-))
+draft = await context.prepare(
+    SessionContextRequest(
+        context=TaskContext(task_id=session_task_id, project_id=project_id),
+        query=user_text,  # omit for exact preferences only: no embedding
+        max_tokens=2048,  # measured by your supplied tokenizer
+        limit=5,
+    )
+)
 prompt = "\n\n".join(part for part in (draft.text, user_text) if part)
 ```
 
@@ -31,7 +33,11 @@ from claude_agent_sdk import ResultMessage
 
 await client.query(prompt)
 async for message in client.receive_response():
-    if isinstance(message, ResultMessage) and message.subtype == "success" and not message.is_error:
+    if (
+        isinstance(message, ResultMessage)
+        and message.subtype == "success"
+        and not message.is_error
+    ):
         context.commit(draft)
 ```
 
