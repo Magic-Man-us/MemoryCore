@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -6,6 +7,7 @@ from memory_core.memory.models import (
     MemoryHit,
     ObservationMemory,
     PreferencesResponse,
+    RememberRequest,
     TaskContext,
 )
 from memory_core.runtime import ContextBudgetError, render_task_context
@@ -67,7 +69,9 @@ def test_claude_budget_error_remains_same_public_exception():
     assert ClaudeError is ContextBudgetError
 
 
-async def test_generic_task_reuses_retrieval_and_still_checks_changes(tmp_path):
+async def test_generic_task_reuses_retrieval_and_still_checks_changes(
+    tmp_path, monkeypatch
+):
     from memory_core import EmbeddingSpec, MemoryCore
     from memory_core.memory.errors import ContextRequiredError
     from memory_core.runtime import KnowledgeGap, MaintenancePolicy
@@ -79,6 +83,16 @@ async def test_generic_task_reuses_retrieval_and_still_checks_changes(tmp_path):
             self.calls += 1
             return [[1.0, 0.0] for _ in texts]
 
+    from memory_core.memory import service as service_module
+
+    now = datetime.now(UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(service_module, "datetime", Clock)
     embedder = Embedder()
     memory = MemoryCore.local(
         tmp_path / "context.db",
@@ -87,17 +101,33 @@ async def test_generic_task_reuses_retrieval_and_still_checks_changes(tmp_path):
         maintenance=MaintenancePolicy(background=False),
     )
     try:
+        observation = ObservationMemory(
+            summary="Temporary fact",
+            observation="Fact",
+            valid_until=now + timedelta(hours=1),
+        )
+        await memory.service.call(
+            RememberRequest(memory=observation, embedding=[1.0, 0.0]), owner_id="alice"
+        )
         async with memory.task(
             owner_id="alice", context=TaskContext(task_id="chat-turn"), objective="Code"
         ) as task:
             first = await task.prepare()
+            assert first.supporting
+            first.supporting.clear()
+            assert (await task.before_action()).supporting
             for _ in range(4):
                 assert (await task.before_action()).receipt == first.receipt
             assert embedder.calls == 1
+            now += timedelta(hours=2)
+            refreshed = await task.before_action()
+            assert refreshed.receipt != first.receipt
+            assert not refreshed.supporting
+            assert embedder.calls == 2
             with memory.queue.transaction("alice") as session:
                 memory.service.store.bump(session, "alice", "test_change", {})
-            assert (await task.before_action()).receipt != first.receipt
-            assert embedder.calls == 2
+            assert (await task.before_action()).receipt != refreshed.receipt
+            assert embedder.calls == 3
             await task.require_knowledge(
                 KnowledgeGap(id="gap", question="Missing information?")
             )

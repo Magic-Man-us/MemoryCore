@@ -23,6 +23,9 @@ For ordinary conversational continuity, the host owns the transcript and may use
 the provider-neutral task API below. Use a new task ID for each completed turn;
 an unfinished task can resume using its existing ID and unchanged objective/context.
 
+For the higher-level multi-turn APIs, see [conversation memory](conversation-memory.md)
+and [persistent sessions](persistent-sessions.md).
+
 ## Provider-neutral chat host
 
 `render_task_context` is exported from `memory_core.runtime`. It needs no Claude SDK.
@@ -71,14 +74,14 @@ permissions and deterministic guards must enforce what actions are allowed.
 ## Efficiency and limits
 
 - Retrieval is reused within a task while its context, objective and receipt remain
-  valid. A memory generation change or missing receipt causes a fresh retrieval.
+  valid. An expired validity window, memory generation change or missing receipt causes a fresh retrieval.
   Knowledge freshness and unresolved gaps are checked again before actions even
   when vector retrieval is reused.
 - Exact preference resolution supplies mandatory rules independently of semantic
   top-k. Supporting memories are a small ranked subset; payload caching and optional
   HNSW affect retrieval, not what the host chooses to send to the model.
 - Rendering serializes mandatory context once and each supporting hit at most once.
-  It keeps the highest-ranked prefix that fits. Oversized mandatory content raises
+  It deduplicates supporting memories and skips hits too large for the remaining budget. Oversized mandatory content raises
   `ContextBudgetError`; it is never silently removed.
 - `max_chars` is a character budget, **not a token budget**. Reserve space for system
   instructions, user input, transcript, tool schemas and model output separately.

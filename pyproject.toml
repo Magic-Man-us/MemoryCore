@@ -20,7 +20,6 @@ classifiers = [
 ]
 dependencies = [
     "pydantic>=2.12.4",
-    "pydantic-settings>=2.14.2",
     "sqlalchemy>=2.0.44",
 ]
 
@@ -30,18 +29,20 @@ dev = [
     "maturin>=1.10.1",
     "pytest>=9.0.3",
     "pytest-asyncio>=0.24",
+    "pyright>=1.1.408",
+    "ruff>=0.15.7",
 ]
 local = [
-    "sentence-transformers>=5,<6",
-]
-postgres = [
-    "psycopg[binary]>=3.2.0",
+    "sentence-transformers>=5.4,<6",
 ]
 ai = [
     "pydantic-ai>=1.102.0",
 ]
 mcp = [
     "mcp>=2.3,<3",
+]
+openai = [
+    "openai>=3.66,<4",
 ]
 claude = [
     "claude-agent-sdk>=0.2.176,<0.3",
@@ -58,11 +59,23 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
+[tool.pyright]
+include = ["memory_core"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+venvPath = "."
+venv = ".venv"
+
+[tool.ruff.lint]
+extend-select = ["ANN"]
+
+[tool.ruff.lint.per-file-ignores]
+# Annotation enforcement covers the package; these directories are not annotated yet.
+"tests/**" = ["ANN"]
+"examples/**" = ["ANN"]
+"benchmarks/**" = ["ANN"]
+
 [tool.ruff.lint.flake8-type-checking]
-# Pydantic and SQLAlchemy evaluate annotations at runtime; never let the TC rules
-# move their imports behind TYPE_CHECKING (see docs/review-junovera-integration.md).
-runtime-evaluated-base-classes = [
-    "pydantic.BaseModel",
-    "pydantic_settings.BaseSettings",
-    "sqlalchemy.orm.DeclarativeBase",
-]
+# Pydantic evaluates annotations at runtime; never let the TC rules move their
+# imports behind TYPE_CHECKING.
+runtime-evaluated-base-classes = ["pydantic.BaseModel"]

@@ -342,3 +342,87 @@ async def test_late_approval_does_not_rewind_completed_scan(tmp_path):
         assert not await memory.worker.run_once()
     finally:
         memory.service.store.db.engine.dispose()
+
+
+async def test_applied_dream_replacements_do_not_count_as_writes(tmp_path):
+    """Regression: dream output must not re-trigger dreams (requeue loop)."""
+    from memory_core.runtime.models import ReviewJobRequest
+
+    async def planner(groups):
+        return DreamProposal(
+            changes=[
+                DreamChange(
+                    memory=ObservationMemory(
+                        summary=f"Replacement {g.memory.id}",
+                        observation=f"Replacement {g.memory.id}",
+                    ),
+                    decision=Supersede(
+                        target_id=g.memory.id, expected_revision=g.memory.revision
+                    ),
+                )
+                for g in groups
+            ]
+        )
+
+    memory = runtime(tmp_path / "requeue.db", planner)
+    try:
+        await write(memory, 0, 100)
+        await drain(memory)
+        with memory.queue.transaction("alice") as session:
+            before = memory.service.store.state(session, "alice")["writes"]
+            jobs = (
+                session.execute(
+                    text("SELECT id FROM memory_jobs WHERE status='proposed'")
+                )
+                .scalars()
+                .all()
+            )
+        assert jobs
+        for job in jobs:
+            await memory.call(
+                ReviewJobRequest(job_id=job, accept=True), owner_id="alice"
+            )
+        await drain(memory)
+        with memory.queue.transaction("alice") as session:
+            state = memory.service.store.state(session, "alice")
+            assert state["writes"] == before
+            superseded = session.execute(
+                text(
+                    "SELECT COUNT(*) FROM memories_v1 "
+                    "WHERE json_extract(payload,'$.status')='superseded'"
+                )
+            ).scalar()
+            assert superseded > 0
+            pending = session.execute(
+                text(
+                    "SELECT COUNT(*) FROM memory_jobs "
+                    "WHERE kind='dream' AND status IN ('pending','running')"
+                )
+            ).scalar()
+            assert pending == 0
+    finally:
+        memory.service.store.db.engine.dispose()
+
+
+async def test_local_accepts_embedding_spec_as_mapping(tmp_path):
+    memory = MemoryCore.local(
+        tmp_path / "mapping.db",
+        embedding_spec={"model_id": "growth", "revision": "1", "dimensions": 2},
+        embedder=Embedder(),
+    )
+    try:
+        assert isinstance(memory.service.spec, EmbeddingSpec)
+        await write(memory, 0, 1)
+        hits = await memory.call(RecallRequest(query="fact"), owner_id="alice")
+        assert [hit.memory.id for hit in hits.hits] == ["m000000"]
+    finally:
+        memory.service.store.db.engine.dispose()
+
+
+def test_canonical_json_bytes_match_stored_replay_payloads():
+    from memory_core.storage.codec import canonical_json
+
+    # Event replay compares against payloads already stored in this exact form.
+    assert (
+        canonical_json({"b": 1, "a": ["é", None]}) == '{"a": ["\\u00e9", null], "b": 1}'
+    )

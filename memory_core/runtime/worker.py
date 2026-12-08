@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from typing import TYPE_CHECKING
 
 from sqlalchemy import text
 
@@ -21,16 +22,27 @@ from memory_core.memory.models import (
 from memory_core.memory.reconciliation import equivalent
 
 from .dreams import advance, scan_for
+from .models import JobKind, JobResultKind, JobStatus
+
+if TYPE_CHECKING:
+    from pydantic import JsonValue
+    from sqlalchemy.orm import Session
+
+    from memory_core.memory.models import DreamResponse, RememberResponse
+
+    from .core import MemoryCore
+    from .models import TaskResponse
+    from .queue import Claim
 
 
 class ReviewNeeded(Exception):
-    def __init__(self, proposal):
+    def __init__(self, proposal: dict[str, JsonValue]) -> None:
         self.proposal = proposal
         super().__init__("semantic change requires review")
 
 
 class Worker:
-    def __init__(self, runtime):
+    def __init__(self, runtime: MemoryCore) -> None:
         self.runtime = runtime
         self.queue = runtime.queue
         self.service = runtime.service
@@ -41,20 +53,20 @@ class Worker:
         self._retention_after = 0
         self._retention_owner = ""
 
-    async def start(self):
+    async def start(self) -> None:
         if self._runner is None:
             self._stop.clear()
             self._runner = asyncio.create_task(
                 self._loop(), name="memorycore-maintenance"
             )
 
-    async def stop(self):
+    async def stop(self) -> None:
         self._stop.set()
         if self._runner is not None:
             await self._runner  # current job is bounded by job_timeout_seconds
             self._runner = None
 
-    async def _loop(self):
+    async def _loop(self) -> None:
         while not self._stop.is_set():
             try:
                 worked = await self.run_once()
@@ -68,7 +80,7 @@ class Worker:
                 except TimeoutError:
                     pass
 
-    async def run_once(self, *, owner_id=None):
+    async def run_once(self, *, owner_id: str | None = None) -> bool:
         claim = await asyncio.to_thread(self.queue.claim, owner_id)
         if claim is None:
             await self.service.checkpoint_indexes()
@@ -80,9 +92,8 @@ class Worker:
                     time.monotonic() + self.runtime.retention.interval_seconds
                 )
 
-                def next_owner():
+                def next_owner() -> str | None:
                     with (
-                        self.service._lock,
                         self.service.store.db.session_scope() as session,
                     ):
                         return session.execute(
@@ -102,12 +113,14 @@ class Worker:
             return False
         try:
             async with asyncio.timeout(self.policy.job_timeout_seconds):
-                if claim.kind == "capture":
+                if claim.kind == JobKind.CAPTURE:
                     await self._capture(claim)
                 else:
                     await self._dream(claim)
         except ReviewNeeded as exc:
-            await asyncio.to_thread(self._finish, claim, "proposed", exc.proposal)
+            await asyncio.to_thread(
+                self._finish, claim, JobStatus.PROPOSED, exc.proposal
+            )
         except asyncio.CancelledError as exc:
             await asyncio.to_thread(self.queue.fail, claim, exc)
             raise
@@ -115,17 +128,27 @@ class Worker:
             await asyncio.to_thread(self.queue.fail, claim, exc)
         return True
 
-    def _finish(self, claim, status, result):
-        with self.service._lock, self.queue.transaction(claim.owner) as session:
+    def _finish(
+        self, claim: Claim, status: JobStatus, result: dict[str, JsonValue]
+    ) -> None:
+        with (
+            self.service._owner_lock(claim.owner),
+            self.queue.transaction(claim.owner) as session,
+        ):
             self.queue.finish(session, claim, status, result)
-            if claim.kind == "dream" and status == "proposed":
+            if claim.kind == JobKind.DREAM and status == JobStatus.PROPOSED:
                 advance(
                     self.queue, session, claim, DreamPlan.model_validate(result["plan"])
                 )
 
-    async def _capture(self, claim):
-        def load_task():
-            with self.service._lock, self.queue.transaction(claim.owner) as session:
+    async def _capture(self, claim: Claim) -> None:
+        def load_task() -> TaskResponse:
+            with (
+                self.service._owner_lock(claim.owner),
+                self.service.store.read_transaction(claim.owner) as session,
+            ):
+                # Capture jobs are always enqueued with their task id.
+                assert claim.task_id is not None
                 return self.queue.task(session, claim.owner, claim.task_id)
 
         task = await asyncio.to_thread(load_task)
@@ -163,7 +186,7 @@ class Worker:
             expected_generation=approval["generation"] if approval else None,
         )
 
-        def commit(session, response):
+        def commit(session: Session, response: RememberResponse) -> None:
             self.queue.assert_lease(session, claim)
             exact = isinstance(response.decision, AttachEvidence) and any(
                 hit.memory.id == response.decision.target_id
@@ -179,7 +202,7 @@ class Worker:
             if not permitted:
                 raise ReviewNeeded(
                     {
-                        "kind": "capture_proposal",
+                        "kind": JobResultKind.CAPTURE_PROPOSAL,
                         "incoming": memory.model_dump(mode="json"),
                         "neighbors": [
                             h.model_dump(mode="json") for h in response.neighbors
@@ -191,9 +214,9 @@ class Worker:
             self.queue.finish(
                 session,
                 claim,
-                "done",
+                JobStatus.DONE,
                 {
-                    "kind": "capture_applied",
+                    "kind": JobResultKind.CAPTURE_APPLIED,
                     "memory_id": response.memory.id,
                     "decision": response.decision.model_dump(mode="json"),
                 },
@@ -203,7 +226,7 @@ class Worker:
             request, owner_id=claim.owner, _commit=commit
         )
 
-    async def _dream(self, claim):
+    async def _dream(self, claim: Claim) -> None:
         scan = await asyncio.to_thread(scan_for, self.queue, claim)
         approval = (
             claim.result if claim.result and claim.result.get("approved") else None
@@ -238,7 +261,7 @@ class Worker:
             ):
                 raise ReviewNeeded(
                     {
-                        "kind": "dream_proposal",
+                        "kind": JobResultKind.DREAM_PROPOSAL,
                         "plan_id": plan.id,
                         "plan": plan.model_dump(mode="json"),
                         "generation": plan.generation,
@@ -246,16 +269,16 @@ class Worker:
                 )
             plan_id = plan.id
 
-        def commit(session, response):
+        def commit(session: Session, response: DreamResponse) -> None:
             self.queue.finish(
                 session,
                 claim,
-                "done",
+                JobStatus.DONE,
                 {
-                    "kind": "dream_applied",
+                    "kind": JobResultKind.DREAM_APPLIED,
                     "plan_id": plan_id,
                     "applied": response.plan.applied,
-                    "recommendations": response.plan.proposal.recommendations,
+                    "recommendations": list(response.plan.proposal.recommendations),
                 },
             )
             advance(self.queue, session, claim, response.plan)

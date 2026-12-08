@@ -4,21 +4,27 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from sqlalchemy import text
 
 from .models import AgentRunConflict
 
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from memory_core.runtime.core import MemoryCore
+
 
 @dataclass(frozen=True, slots=True)
 class RunLease:
-    memory: object
+    memory: MemoryCore
     owner: str
     task_id: str
     token: str
 
-    def check(self, session):
+    def check(self, session: Session) -> None:
         found = session.execute(
             text("""SELECT 1 FROM memory_agent_leases
             WHERE owner=:o AND task_id=:t AND token=:token AND expires>:now"""),
@@ -32,16 +38,16 @@ class RunLease:
         if found is None:
             raise AgentRunConflict("task execution lease expired or was replaced")
 
-    def validate(self):
+    def validate(self) -> None:
         with (
-            self.memory.service._lock,
-            self.memory.queue.transaction(self.owner) as session,
+            self.memory.service._owner_lock(self.owner),
+            self.memory.service.store.read_transaction(self.owner) as session,
         ):
             self.check(session)
 
-    def release(self):
+    def release(self) -> None:
         with (
-            self.memory.service._lock,
+            self.memory.service._owner_lock(self.owner),
             self.memory.queue.transaction(self.owner) as session,
         ):
             session.execute(
@@ -53,7 +59,7 @@ class RunLease:
 
 
 class RunLeases:
-    def __init__(self, memory):
+    def __init__(self, memory: MemoryCore) -> None:
         self.memory = memory
         with memory.service.store.db.session_scope() as session:
             session.execute(
@@ -63,8 +69,11 @@ class RunLeases:
             )
             session.commit()
 
-    def claim(self, owner, task_id, seconds):
-        with self.memory.service._lock, self.memory.queue.transaction(owner) as session:
+    def claim(self, owner: str, task_id: str, seconds: float) -> RunLease:
+        with (
+            self.memory.service._owner_lock(owner),
+            self.memory.queue.transaction(owner) as session,
+        ):
             row = session.execute(
                 text(
                     "SELECT expires FROM memory_agent_leases WHERE owner=:o AND task_id=:t"

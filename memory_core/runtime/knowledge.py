@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
-from pydantic import TypeAdapter
 from sqlalchemy import text
 
 from memory_core.memory.errors import ConflictError
 from memory_core.memory.models import (
     MEMORY_ADAPTER,
     DescribeSchemaRequest,
+    ObservationMemory,
     RecallRequest,
+    Status,
 )
 
 from .models import (
+    EVIDENCE_ADAPTER,
     KNOWLEDGE_ADAPTER,
     CaptureResponse,
     Evidence,
@@ -23,15 +26,22 @@ from .models import (
     KnowledgeGap,
     KnowledgeInput,
     KnowledgeResponse,
+    RequireKnowledgeRequest,
     ResolvedKnowledge,
+    TaskResponse,
     UnresolvedKnowledge,
 )
 from .queue import canonical
 
-EVIDENCE_ADAPTER = TypeAdapter(list[Evidence])
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from .core import MemoryCore
+    from .models import KnowledgeResult
+    from .queue import TransactionGuard
 
 
-def is_fresh(gap_json, result_json):
+def is_fresh(gap_json: str, result_json: str | None) -> bool:
     if result_json is None:
         return False
     gap = KnowledgeGap.model_validate_json(gap_json)
@@ -45,8 +55,10 @@ def is_fresh(gap_json, result_json):
     )
 
 
-def is_current(session, owner, gap_json, result_json):
-    if not is_fresh(gap_json, result_json):
+def is_current(
+    session: Session, owner: str, gap_json: str, result_json: str | None
+) -> bool:
+    if result_json is None or not is_fresh(gap_json, result_json):
         return False
     result = KNOWLEDGE_ADAPTER.validate_json(result_json)
     for evidence in result.evidence:
@@ -64,16 +76,22 @@ def is_current(session, owner, gap_json, result_json):
         if raw is None:
             return False
         memory = MEMORY_ADAPTER.validate_json(raw)
-        if memory.revision != revision or memory.status != "active":
+        if memory.revision != revision or memory.status != Status.ACTIVE:
             return False
     return True
 
 
-async def resolve(runtime, request, owner, *, transaction_guard=None):
+async def resolve(
+    runtime: MemoryCore,
+    request: RequireKnowledgeRequest,
+    owner: str,
+    *,
+    transaction_guard: TransactionGuard | None = None,
+) -> KnowledgeResponse:
     service, queue = runtime.service, runtime.queue
 
-    def begin():
-        with service._lock, queue.transaction(owner) as session:
+    def begin() -> tuple[TaskResponse, KnowledgeResult | None]:
+        with service._owner_lock(owner), queue.transaction(owner) as session:
             if transaction_guard is not None:
                 transaction_guard(session)
             task = queue.task(session, owner, request.task_id)
@@ -130,7 +148,9 @@ async def resolve(runtime, request, owner, *, transaction_guard=None):
                     id=f"memory:{m.id}:{m.revision}",
                     uri=f"memory:{m.id}",
                     excerpt=m.summary,
-                    observed_at=getattr(m, "observed_at", m.created_at),
+                    observed_at=m.observed_at
+                    if isinstance(m, ObservationMemory)
+                    else m.created_at,
                 )
             )
         schema = await service.call(DescribeSchemaRequest(), owner_id=owner)
@@ -174,8 +194,8 @@ async def resolve(runtime, request, owner, *, transaction_guard=None):
             reason=f"Knowledge resolution failed: {type(exc).__name__}"
         )
 
-    def finish():
-        with service._lock, queue.transaction(owner) as session:
+    def finish() -> KnowledgeResponse:
+        with service._owner_lock(owner), queue.transaction(owner) as session:
             if transaction_guard is not None:
                 transaction_guard(session)
             current = queue.task(session, owner, request.task_id)
@@ -208,7 +228,7 @@ async def resolve(runtime, request, owner, *, transaction_guard=None):
                     if (
                         current_memory is None
                         or current_memory.revision != original.revision
-                        or current_memory.status != "active"
+                        or current_memory.status != Status.ACTIVE
                     ):
                         raise ConflictError(
                             "memory evidence changed during knowledge resolution; retry"
@@ -254,7 +274,7 @@ async def resolve(runtime, request, owner, *, transaction_guard=None):
     return await asyncio.to_thread(finish)
 
 
-async def evaluate(runtime, request):
+async def evaluate(runtime: MemoryCore, request: KnowledgeInput) -> KnowledgeResult:
     if runtime.knowledge_evaluator is None:
         return UnresolvedKnowledge(reason="No knowledge evaluator is configured")
     async with asyncio.timeout(runtime.policy.provider_timeout_seconds):

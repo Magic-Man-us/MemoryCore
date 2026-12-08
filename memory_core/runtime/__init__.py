@@ -1,6 +1,8 @@
 """Task sessions, evidence-backed knowledge resolution, and durable maintenance."""
 
-from .context import ContextBudgetError, render_task_context
+from memory_core.memory.errors import ContextBudgetError
+
+from .context import render_task_context
 from .core import MemoryCore
 from .models import (
     Evidence,

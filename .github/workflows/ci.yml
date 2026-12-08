@@ -44,6 +44,10 @@ jobs:
 
   python:
     runs-on: ubuntu-latest
+    env:
+      # hnswlib builds with -march=native by default; a cached wheel built on one
+      # runner's CPU can crash with SIGILL on another.
+      HNSWLIB_NO_NATIVE: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -58,19 +62,26 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python-version }}
+          cache-suffix: portable-hnswlib
 
       - name: Install
         run: |
           uv venv
-          uv pip install -e ".[dev,mcp,claude,ann]"
+          uv pip install -e ".[dev,mcp,claude,ann,openai]"
           uv run maturin develop --uv
 
       - name: Tests
-        run: uv run --extra dev --extra mcp --extra claude --extra ann pytest -q
+        run: uv run --extra dev --extra mcp --extra claude --extra ann --extra openai pytest -q
+
+      - name: Type check
+        run: uv run --extra dev --extra mcp --extra claude --extra ann --extra openai pyright
+
+      - name: Lint
+        run: uv run --extra dev --extra mcp --extra claude --extra ann --extra openai ruff check
 
       - name: Examples
         working-directory: ${{ runner.temp }}
         run: |
-          for example in basic_usage per_user_assistant typed_memory task_lifecycle; do
+          for example in typed_memory task_lifecycle conversation_memory; do
             uv run --project "$GITHUB_WORKSPACE" python "$GITHUB_WORKSPACE/examples/$example.py"
           done

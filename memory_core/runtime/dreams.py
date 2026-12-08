@@ -1,15 +1,36 @@
 """Durable, finite dream scans; continuation and acknowledgement share a transaction."""
 
-import json
+from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from pydantic import TypeAdapter
 from sqlalchemy import text
 
+from memory_core.memory.dream import DreamScan
+from memory_core.storage.codec import JSON_VALUE
 
-def scan_for(queue, claim):
+from .models import JobKind
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from memory_core.memory.models import DreamPlan
+
+    from .queue import Claim, Queue
+
+
+SCAN_ADAPTER = TypeAdapter(DreamScan)
+
+
+def scan_for(queue: Queue, claim: Claim) -> DreamScan:
     """Pin a high-water mark once, including across retries and process restarts."""
-    with queue.service._lock, queue.transaction(claim.owner) as session:
+    with (
+        queue.service._owner_lock(claim.owner),
+        queue.transaction(claim.owner) as session,
+    ):
         queue.assert_lease(session, claim)
-        payload = json.loads(
+        payload = JSON_VALUE.validate_json(
             session.execute(
                 text("SELECT payload FROM memory_jobs WHERE owner=:o AND id=:id"),
                 {"o": claim.owner, "id": claim.id},
@@ -25,18 +46,22 @@ def scan_for(queue, claim):
             }
             session.execute(
                 text("UPDATE memory_jobs SET payload=:p WHERE owner=:o AND id=:id"),
-                {"p": json.dumps(payload), "o": claim.owner, "id": claim.id},
+                {
+                    "p": JSON_VALUE.dump_json(payload).decode(),
+                    "o": claim.owner,
+                    "id": claim.id,
+                },
             )
-        return payload["scan"]
+        return SCAN_ADAPTER.validate_python(payload["scan"])
 
 
-def advance(queue, session, claim, plan):
+def advance(queue: Queue, session: Session, claim: Claim, plan: DreamPlan) -> None:
     """Advance after application OR review handoff. A retry cannot fork the scan."""
     row = session.execute(
         text("SELECT payload FROM memory_jobs WHERE owner=:o AND id=:id"),
         {"o": claim.owner, "id": claim.id},
     ).scalar_one()
-    payload = json.loads(row)
+    payload = JSON_VALUE.validate_json(row)
     if payload.get("continued") or "scan" not in payload:
         return
     scan = payload["scan"]
@@ -49,7 +74,7 @@ def advance(queue, session, claim, plan):
         queue.enqueue(
             session,
             claim.owner,
-            "dream",
+            JobKind.DREAM,
             {"scan": {**scan, "cursor": plan.cursor, "cursor_id": plan.cursor_id}},
         )
     else:
@@ -75,7 +100,7 @@ def advance(queue, session, claim, plan):
     payload["continued"] = True
     session.execute(
         text("UPDATE memory_jobs SET payload=:p WHERE owner=:o AND id=:id"),
-        {"p": json.dumps(payload), "o": claim.owner, "id": claim.id},
+        {"p": JSON_VALUE.dump_json(payload).decode(), "o": claim.owner, "id": claim.id},
     )
     if not more:
         queue.schedule_dream(session, claim.owner)

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import zlib
+from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from sqlalchemy import text
 
@@ -17,23 +19,59 @@ from .models import (
     DreamChange,
     DreamGroup,
     DreamPlan,
+    DreamPlanRequest,
     DreamProposal,
     DreamResponse,
     MemoryHit,
+    PreferenceMemory,
     Status,
 )
+from .payloads import Payloads
 from .reconciliation import apply_reconciliation, equivalent
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
-def due(service, owner):
-    with service._lock, service.store.transaction(owner) as session:
+    from sqlalchemy.engine import Row
+    from sqlalchemy.orm import Session
+
+    from .cache import OwnerCache
+    from .service import MemoryService
+
+
+class DreamScan(TypedDict):
+    cursor: int
+    cursor_id: str
+    end: int
+    writes: int
+
+
+def due(service: MemoryService, owner: str) -> bool:
+    with (
+        service._owner_lock(owner),
+        service.store.read_transaction(
+            owner, embedding_spec=service.spec.model_dump_json()
+        ) as session,
+    ):
         state = service.store.state(session, owner)
         return state["writes"] - state["dream_writes"] >= service.dream_after_writes
 
 
-async def plan(service, owner, request, *, scan=None):
-    def snapshot():
-        with service._lock, service.store.transaction(owner) as session:
+async def plan(
+    service: MemoryService,
+    owner: str,
+    request: DreamPlanRequest,
+    *,
+    scan: DreamScan | None = None,
+) -> DreamResponse:
+    # Any: SQLAlchemy Row cells and the owner state mapping are untyped.
+    def snapshot() -> tuple[Sequence[Row[Any]], dict[str, Any], OwnerCache]:
+        with (
+            service._owner_lock(owner),
+            service.store.read_transaction(
+                owner, embedding_spec=service.spec.model_dump_json()
+            ) as session,
+        ):
             cache, _, state = service._snapshot(session, owner)
             # Walk changed records in generation order; ties are included using
             # a stable ID cursor encoded in the plan's source batch (no full payload scan).
@@ -61,18 +99,29 @@ async def plan(service, owner, request, *, scan=None):
 
     rows, state, cache = await asyncio.to_thread(snapshot)
 
-    def group_for(uid, raw):
-        with service._lock, service.store.db.session_scope() as read_session:
-            cache.memories.bind(read_session, owner)
-            if cache.generation != state["generation"]:
+    def group_for(uid: str, raw: bytes | None) -> DreamGroup | None:
+        with (
+            service._owner_lock(owner),
+            service.store.read_transaction(
+                owner, embedding_spec=service.spec.model_dump_json()
+            ) as read_session,
+        ):
+            if isinstance(cache.memories, Payloads):
+                cache.memories.bind(read_session, owner)
+            current = service.store.state(read_session, owner)
+            if (
+                cache.generation != state["generation"]
+                or current["generation"] != state["generation"]
+            ):
                 raise ConflictError("memory changed during dream snapshot; replan")
             memory = cache.memories.get(uid)
-            if memory is None or memory.status != Status.ACTIVE or not raw:
+            vector = decode_embedding(raw)
+            if memory is None or memory.status != Status.ACTIVE or vector is None:
                 return None
-            ids = cache.eligible(getattr(memory.scope, "project_id", None)) - {uid}
+            ids = cache.eligible(memory.scope.project_id) - {uid}
             hits = cache.search(
                 memory.summary,
-                decode_embedding(raw),
+                vector,
                 ids,
                 request.neighbors_per_memory,
             )
@@ -137,8 +186,8 @@ async def plan(service, owner, request, *, scan=None):
         proposal=proposal,
     )
 
-    def save():
-        with service._lock, service.store.transaction(owner) as session:
+    def save() -> DreamResponse:
+        with service._owner_lock(owner), service.store.transaction(owner) as session:
             current = service.store.state(session, owner)
             if current["generation"] != result.generation:
                 raise ConflictError("memory changed while dreaming; replan")
@@ -157,9 +206,21 @@ async def plan(service, owner, request, *, scan=None):
     return await asyncio.to_thread(save)
 
 
-async def apply(service, owner, plan_id, *, on_commit=None, _advance_cursor=True):
-    def load():
-        with service._lock, service.store.transaction(owner) as session:
+async def apply(
+    service: MemoryService,
+    owner: str,
+    plan_id: str,
+    *,
+    on_commit: Callable[[Session, DreamResponse], None] | None = None,
+    _advance_cursor: bool = True,
+) -> DreamResponse:
+    def load() -> DreamPlan:
+        with (
+            service._owner_lock(owner),
+            service.store.read_transaction(
+                owner, embedding_spec=service.spec.model_dump_json()
+            ) as session,
+        ):
             raw = session.execute(
                 text("SELECT payload FROM memory_dreams WHERE owner=:o AND id=:id"),
                 {"o": owner, "id": plan_id},
@@ -191,9 +252,12 @@ async def apply(service, owner, plan_id, *, on_commit=None, _advance_cursor=True
         else:
             vectors.append(await service._vector(None, change.memory.summary))
 
-    def commit():
+    def commit() -> DreamResponse:
         try:
-            with service._lock, service.store.transaction(owner) as session:
+            with (
+                service._owner_lock(owner),
+                service.store.transaction(owner) as session,
+            ):
                 cache, registry, state = service._snapshot(session, owner)
                 if state["generation"] != result.generation:
                     raise ConflictError("dream plan is stale; replan")
@@ -286,6 +350,10 @@ async def apply(service, owner, plan_id, *, on_commit=None, _advance_cursor=True
                             raise SchemaError(
                                 "dream replacement must be a new active record"
                             )
+                        # Planner output is generated, never user-stated: it cannot
+                        # carry explicit provenance (or supersede an explicit rule).
+                        if isinstance(memory, PreferenceMemory) and memory.explicit:
+                            memory = memory.model_copy(update={"explicit": False})
                         apply_reconciliation(
                             service,
                             session,
@@ -295,6 +363,7 @@ async def apply(service, owner, plan_id, *, on_commit=None, _advance_cursor=True
                             vector,
                             decision,
                             allowed,
+                            write=False,
                         )
                 applied = result.model_copy(update={"applied": True})
                 session.execute(
@@ -325,7 +394,7 @@ async def apply(service, owner, plan_id, *, on_commit=None, _advance_cursor=True
         except BaseException:
             # Only rollback invalidates speculative cache state; successful commits
             # are picked up incrementally by the next snapshot.
-            with service._lock:
+            with service._cache_lock:
                 service._caches.pop(owner, None)
             raise
 
