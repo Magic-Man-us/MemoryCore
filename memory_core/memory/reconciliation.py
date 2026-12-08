@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import text
 
-from memory_core.storage.codec import encode_embedding
+from memory_core.storage.codec import canonical_json, encode_embedding
 
 from .errors import ConflictError, SchemaError
 from .models import (
@@ -21,8 +21,15 @@ from .models import (
     Supersede,
 )
 
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
 
-def equivalence_key(memory):
+    from .cache import OwnerCache
+    from .models import Memory, Reconciliation
+    from .service import MemoryService
+
+
+def equivalence_key(memory: Memory) -> str:
     """Canonical structured content; lifecycle and evidence do not change identity."""
     excluded = {
         "id",
@@ -32,16 +39,30 @@ def equivalence_key(memory):
         "source_refs",
         "supersedes_id",
     }
-    return json.dumps(memory.model_dump(mode="json", exclude=excluded), sort_keys=True)
+    return canonical_json(memory.model_dump(mode="json", exclude=excluded))
 
 
-def equivalent(a, b):
+def equivalent(a: Memory, b: Memory) -> bool:
     return equivalence_key(a) == equivalence_key(b)
 
 
 def apply_reconciliation(
-    service, session, owner, cache, memory, vector, decision, allowed
-):
+    service: MemoryService,
+    session: Session,
+    owner: str,
+    cache: OwnerCache,
+    memory: Memory,
+    vector: list[float] | None,
+    decision: Reconciliation,
+    allowed: set[str],
+    *,
+    write: bool = True,
+) -> tuple[Memory, int]:
+    """Apply one reconciliation decision.
+
+    ``write=False`` for maintenance (dream) applies: they must not count toward
+    ``dream_after_writes``, or consolidation output schedules more consolidation.
+    """
     if service.store.contains(session, owner, memory.id):
         raise ConflictError("new memory id already exists")
     target = None
@@ -59,7 +80,20 @@ def apply_reconciliation(
         if isinstance(decision, (AttachEvidence, Supersede, FlagConflict)):
             if target.kind != memory.kind or target.scope != memory.scope:
                 raise SchemaError("merge/supersede requires the same kind and scope")
-            if isinstance(memory, PreferenceMemory) and (
+            if (
+                isinstance(decision, Supersede)
+                and isinstance(memory, PreferenceMemory)
+                and isinstance(target, PreferenceMemory)
+                and target.explicit
+                and not memory.explicit
+            ):
+                raise SchemaError(
+                    "an inferred preference cannot supersede an explicit one; flag a conflict"
+                )
+            if (
+                isinstance(memory, PreferenceMemory)
+                and isinstance(target, PreferenceMemory)
+            ) and (
                 target.preference_key != memory.preference_key
                 or target.applicability != memory.applicability
             ):
@@ -67,10 +101,8 @@ def apply_reconciliation(
             if (
                 isinstance(decision, AttachEvidence)
                 and isinstance(memory, PreferenceMemory)
-                and (
-                    json.dumps(target.value, sort_keys=True)
-                    != json.dumps(memory.value, sort_keys=True)
-                )
+                and isinstance(target, PreferenceMemory)
+                and (canonical_json(target.value) != canonical_json(memory.value))
             ):
                 raise SchemaError(
                     "cannot attach contradictory preference values as evidence"
@@ -94,12 +126,15 @@ def apply_reconciliation(
         decision.action,
         {
             "new_id": memory.id,
-            "target_id": getattr(decision, "target_id", None),
-            "sources": memory.source_refs,
+            "target_id": None if isinstance(decision, Create) else decision.target_id,
+            "sources": list(memory.source_refs),
         },
+        write=write,
     )
     now = datetime.now(UTC)
     if isinstance(decision, AttachEvidence):
+        # Every non-Create decision resolved and authorized its target above.
+        assert target is not None
         updated = target.model_copy(
             update={
                 "source_refs": sorted(set(target.source_refs + memory.source_refs)),
@@ -117,6 +152,7 @@ def apply_reconciliation(
         status = (
             Status.SUPERSEDED if isinstance(decision, Supersede) else Status.DISPUTED
         )
+        assert target is not None
         updated = target.model_copy(
             update={
                 "status": status,

@@ -2,19 +2,38 @@
 
 from __future__ import annotations
 
-import json
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from memory_core.memory.errors import ConflictError
 from memory_core.memory.models import TaskContext
+from memory_core.storage.codec import JSON_VALUE, canonical_json
 
-from .models import JobView, TaskResponse
+from .models import JobKind, JobStatus, JobView, TaskResponse
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from contextlib import AbstractContextManager
+
+    from pydantic import BaseModel, JsonValue
+    from sqlalchemy import RowMapping
+    from sqlalchemy.orm import Session
+
+    from memory_core.memory.service import MemoryService
+
+    from .models import MaintenancePolicy
+
+    type TransactionGuard = Callable[[Session], None]
 
 DDL = (
+    """CREATE TABLE IF NOT EXISTS memory_conversation_selections (
+        owner TEXT NOT NULL,task_id TEXT NOT NULL,turn_id TEXT NOT NULL,
+        identity TEXT NOT NULL,verdicts TEXT,created_at REAL NOT NULL,
+        PRIMARY KEY(owner,task_id,turn_id))""",
     """CREATE TABLE IF NOT EXISTS memory_job_retention (
         owner TEXT NOT NULL,id TEXT NOT NULL,completed_at REAL NOT NULL,
         compacted INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner,id))""",
@@ -41,8 +60,8 @@ DDL = (
 )
 
 
-def canonical(model):
-    return json.dumps(model.model_dump(mode="json"), sort_keys=True)
+def canonical(model: BaseModel) -> str:
+    return canonical_json(model.model_dump(mode="json"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,18 +77,18 @@ class Claim:
 
 
 class Queue:
-    def __init__(self, service, policy):
+    def __init__(self, service: MemoryService, policy: MaintenancePolicy) -> None:
         self.service, self.policy = service, policy
         with service.store.db.session_scope() as session:
             for ddl in DDL:
                 session.execute(text(ddl))
             session.commit()
 
-    def transaction(self, owner):
+    def transaction(self, owner: str) -> AbstractContextManager[Session]:
         return self.service.store.transaction(owner)
 
     @staticmethod
-    def task(session, owner, task_id):
+    def task(session: Session, owner: str, task_id: str) -> TaskResponse:
         row = (
             session.execute(
                 text("SELECT * FROM memory_tasks WHERE owner=:o AND id=:id"),
@@ -83,34 +102,53 @@ class Queue:
         return TaskResponse(
             context=TaskContext.model_validate_json(row["context"]),
             objective=row["objective"],
-            sources=json.loads(row["sources"]),
-            outcome=json.loads(row["completion"])["outcome"]
-            if row["completion"]
-            else None,
+            sources=JSON_VALUE.validate_json(row["sources"]),
+            outcome=(
+                JSON_VALUE.validate_json(row["completion"])["outcome"]
+                if row["completion"]
+                else None
+            ),
         )
 
     @staticmethod
-    def enqueue(session, owner, kind, payload, task_id=None):
+    def enqueue(
+        session: Session,
+        owner: str,
+        kind: JobKind,
+        payload: dict[str, JsonValue],
+        task_id: str | None = None,
+    ) -> str:
         job_id = str(uuid4())
         session.execute(
-            text("""INSERT INTO memory_jobs(owner,id,task_id,kind,payload,available)
-            VALUES (:o,:id,:task,:kind,:payload,:available)"""),
+            text(
+                """INSERT INTO memory_jobs(owner,id,task_id,kind,payload,available)
+            VALUES (:o,:id,:task,:kind,:payload,:available)"""
+            ),
             {
                 "o": owner,
                 "id": job_id,
                 "task": task_id,
                 "kind": kind,
-                "payload": json.dumps(payload),
+                "payload": JSON_VALUE.dump_json(payload).decode(),
                 "available": time.time(),
             },
         )
         return job_id
 
-    def capture(self, session, owner, task_id, event_id, payload):
-        raw = json.dumps(payload, sort_keys=True)
+    def capture(
+        self,
+        session: Session,
+        owner: str,
+        task_id: str,
+        event_id: str,
+        payload: dict[str, JsonValue],
+    ) -> str:
+        raw = canonical_json(payload)
         old = session.execute(
-            text("""SELECT payload,job_id FROM memory_events
-            WHERE owner=:o AND task_id=:t AND id=:id"""),
+            text(
+                """SELECT payload,job_id FROM memory_events
+            WHERE owner=:o AND task_id=:t AND id=:id"""
+            ),
             {"o": owner, "t": task_id, "id": event_id},
         ).first()
         if old:
@@ -130,34 +168,80 @@ class Queue:
         task = self.task(session, owner, task_id)
         if task.outcome is not None:
             raise ConflictError("task is already complete")
-        job_id = self.enqueue(session, owner, "capture", payload, task_id)
+        job_id = self.enqueue(session, owner, JobKind.CAPTURE, payload, task_id)
         session.execute(
             text("INSERT INTO memory_events VALUES (:o,:t,:id,:p,:j)"),
             {"o": owner, "t": task_id, "id": event_id, "p": raw, "j": job_id},
         )
         return job_id
 
-    def schedule_dream(self, session, owner):
+    def finding_events(
+        self, owner: str, task_id: str, event_ids: list[str]
+    ) -> set[str]:
+        """Return finding IDs that have entered the worker's replay path."""
+        query = text(
+            """SELECT id FROM memory_events WHERE owner=:o AND task_id=:t AND id IN :ids
+                        UNION SELECT id FROM memory_event_archives
+                        WHERE owner=:o AND task_id=:t AND id IN :ids"""
+        ).bindparams(bindparam("ids", expanding=True))
+        with self.service.store.read_transaction(owner) as session:
+            rows = session.execute(
+                query,
+                {"o": owner, "t": task_id, "ids": ["finding:" + e for e in event_ids]},
+            )
+            return {event.removeprefix("finding:") for event in rows.scalars()}
+
+    def schedule_dream(self, session: Session, owner: str) -> None:
         state = self.service.store.state(session, owner)
         if state["writes"] - state["dream_writes"] < self.policy.dream_after_writes:
             return
         pending = session.execute(
-            text("""SELECT 1 FROM memory_jobs WHERE owner=:o
-            AND kind='dream' AND status IN ('pending','running') LIMIT 1"""),
+            text(
+                """SELECT 1 FROM memory_jobs WHERE owner=:o
+            AND kind='dream' AND status IN ('pending','running') LIMIT 1"""
+            ),
             {"o": owner},
         ).first()
         if pending is None:
-            self.enqueue(session, owner, "dream", {})
+            self.enqueue(session, owner, JobKind.DREAM, {})
 
-    def claim(self, owner=None):
+    def capture_job(self, owner: str, job_id: str) -> JobView:
+        """Return the named owner-scoped capture job, rejecting other job kinds."""
+        with self.service.store.read_transaction(owner) as session:
+            row = (
+                session.execute(
+                    text("SELECT * FROM memory_jobs WHERE owner=:o AND id=:id"),
+                    {"o": owner, "id": job_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is None or row["kind"] != JobKind.CAPTURE:
+                raise ConflictError("unknown capture job")
+            return self.view(row)
+
+    def claim(
+        self,
+        owner: str | None = None,
+        *,
+        job_id: str | None = None,
+        kind: JobKind | None = None,
+    ) -> Claim | None:
+        """Lease one ready job within the supplied owner, ID, and kind filters."""
         # BEGIN IMMEDIATE serializes claims across processes, including expired leases.
-        with self.service._lock, self.service.store.db.session_scope() as session:
+        with self.service.store.db.session_scope() as session:
             session.execute(text("BEGIN IMMEDIATE"))
             now = time.time()
             params = {"now": now, "max": self.policy.max_attempts}
             scope = " AND owner=:o" if owner is not None else ""
             if owner is not None:
                 params["o"] = owner
+            if job_id is not None:
+                scope += " AND id=:id"
+                params["id"] = job_id
+            if kind is not None:
+                scope += " AND kind=:kind"
+                params["kind"] = kind
             session.execute(
                 text(
                     """UPDATE memory_jobs SET status='failed',
@@ -186,8 +270,10 @@ class Queue:
                 return None
             token = str(uuid4())
             session.execute(
-                text("""UPDATE memory_jobs SET status='running',
-                token=:token,lease_until=:until,attempts=attempts+1 WHERE owner=:o AND id=:id"""),
+                text(
+                    """UPDATE memory_jobs SET status='running',
+                token=:token,lease_until=:until,attempts=attempts+1 WHERE owner=:o AND id=:id"""
+                ),
                 {
                     "o": row["owner"],
                     "id": row["id"],
@@ -200,19 +286,21 @@ class Queue:
                 row["id"],
                 row["task_id"],
                 row["kind"],
-                json.loads(row["payload"]),
+                JSON_VALUE.validate_json(row["payload"]),
                 token,
                 row["attempts"] + 1,
-                json.loads(row["result"]) if row["result"] else None,
+                JSON_VALUE.validate_json(row["result"]) if row["result"] else None,
             )
             session.commit()
             return claim
 
     @staticmethod
-    def assert_lease(session, claim):
+    def assert_lease(session: Session, claim: Claim) -> None:
         found = session.execute(
-            text("""SELECT 1 FROM memory_jobs WHERE owner=:o
-            AND id=:id AND status='running' AND token=:token AND lease_until>:now"""),
+            text(
+                """SELECT 1 FROM memory_jobs WHERE owner=:o
+            AND id=:id AND status='running' AND token=:token AND lease_until>:now"""
+            ),
             {
                 "o": claim.owner,
                 "id": claim.id,
@@ -223,20 +311,33 @@ class Queue:
         if found is None:
             raise ConflictError("maintenance lease expired or was replaced")
 
-    def finish(self, session, claim, status, result=None, error=None):
+    def finish(
+        self,
+        session: Session,
+        claim: Claim,
+        status: JobStatus,
+        result: dict[str, JsonValue] | None = None,
+        error: str | None = None,
+    ) -> None:
         self.assert_lease(session, claim)
         session.execute(
-            text("""UPDATE memory_jobs SET status=:s,result=:r,error=:e,
-            token=NULL,lease_until=NULL WHERE owner=:o AND id=:id"""),
+            text(
+                """UPDATE memory_jobs SET status=:s,result=:r,error=:e,
+            token=NULL,lease_until=NULL WHERE owner=:o AND id=:id"""
+            ),
             {
                 "o": claim.owner,
                 "id": claim.id,
                 "s": status,
-                "r": json.dumps(result) if result is not None else None,
+                "r": (
+                    JSON_VALUE.dump_json(result).decode()
+                    if result is not None
+                    else None
+                ),
                 "e": error,
             },
         )
-        if status == "done":
+        if status == JobStatus.DONE:
             session.execute(
                 text(
                     "INSERT OR IGNORE INTO memory_job_retention(owner,id,completed_at) VALUES (:o,:id,:t)"
@@ -244,14 +345,19 @@ class Queue:
                 {"o": claim.owner, "id": claim.id, "t": time.time()},
             )
 
-    def fail(self, claim, error):
-        with self.service._lock, self.transaction(claim.owner) as session:
+    def fail(self, claim: Claim, error: BaseException) -> None:
+        with (
+            self.service._owner_lock(claim.owner),
+            self.transaction(claim.owner) as session,
+        ):
             try:
                 self.assert_lease(session, claim)
             except ConflictError:
                 return  # A newer worker owns this job; never overwrite its result.
             status = (
-                "failed" if claim.attempts >= self.policy.max_attempts else "pending"
+                JobStatus.FAILED
+                if claim.attempts >= self.policy.max_attempts
+                else JobStatus.PENDING
             )
             self.finish(session, claim, status, error=type(error).__name__)
             session.execute(
@@ -265,7 +371,7 @@ class Queue:
             )
 
     @staticmethod
-    def view(row):
+    def view(row: RowMapping) -> JobView:
         return JobView(
             id=row["id"],
             task_id=row["task_id"],
@@ -273,5 +379,5 @@ class Queue:
             status=row["status"],
             attempts=row["attempts"],
             error=row["error"],
-            result=json.loads(row["result"]) if row["result"] else None,
+            result=JSON_VALUE.validate_json(row["result"]) if row["result"] else None,
         )

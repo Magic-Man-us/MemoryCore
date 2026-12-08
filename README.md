@@ -27,15 +27,15 @@ For real semantic retrieval, use a real embedding model consistently for writes 
 
 ```python
 import asyncio
-from memory_core import EmbeddingSpec, build_memory_system
+from memory_core import Database, EmbeddingSpec, MemoryService
 from memory_core.memory.models import PreferenceMemory, RememberRequest, TaskContext
 
 async def main():
-    system = build_memory_system(
-        sqlite_path="./memory.db",
+    memory = MemoryService(
+        Database("./memory.db"),
         embedding_spec=EmbeddingSpec(model_id="example-only", revision="1", dimensions=3),
     )
-    await system.call(
+    await memory.call(
         RememberRequest(
             memory=PreferenceMemory(
                 summary="Use uv for Python dependencies.",
@@ -49,7 +49,7 @@ async def main():
         ),
         owner_id="alice",  # Taken from trusted application context, never model arguments.
     )
-    preferences = await system.resolve_prefs(
+    preferences = await memory.resolve_prefs(
         TaskContext(task_id="edit-api", attributes={"languages": ["python"]}),
         owner_id="alice",
     )
@@ -59,13 +59,14 @@ asyncio.run(main())
 ```
 
 `REQUEST_ADAPTER` parses the discriminated operation union; `RESPONSE_ADAPTER` handles
-responses. HTTP, MCP, or SDK wrappers can all call `system.call(request, owner_id=...)`.
-The package provides the shared service, not a running HTTP/MCP server.
+responses. HTTP, MCP, or SDK wrappers can all call `memory.call(request, owner_id=...)`.
+`python -m memory_core.mcpapp --factory module:function --owner ID` runs a local stdio MCP
+server; there is no HTTP server.
 
 | Operation | Behavior |
 |---|---|
 | `remember` | Find neighbors, reconcile, persist atomically |
-| `recall` | Filter authorized records, combine semantic and keyword candidates, return top-k |
+| `recall` | Filter authorized, currently valid records, combine semantic and keyword candidates, return top-k |
 | `resolve_prefs` | Return all applicable active rules and explicit conflicts |
 | `prepare_task_context` | Resolve preferences and issue a task-bound context receipt |
 | `describe_schema` | Discover request/memory schemas and registered fields |
@@ -113,7 +114,7 @@ uv pip install -e ".[local]"
 
 `LocalSentenceEmbedder` in `memory_core.memory.embedding` loads an **existing local model
 directory**, with downloads and remote model code disabled. Supply its `.spec` as
-`embedding_spec` and the instance as `embedder` to `build_memory_system`.
+`embedding_spec` and the instance as `embedder` to `MemoryService` or `MemoryCore.local`.
 The optional model runtime and model weights are not bundled. The core tests use deterministic
 vectors and do not validate a particular pretrained model's semantic quality.
 
@@ -121,38 +122,35 @@ Embedding model ID, revision, and dimensions are persisted per owner. Switching 
 incompatible identity fails even when dimensions match. Re-embedding requires an explicit
 migration into a separately evaluated database; it is not an automatic dream action.
 
-## Storage and compatibility
+## Storage
 
-SQLite is the supported backend for the new typed service. `sqlite_path=":memory:"` gives
-an ephemeral database; a file persists across restarts. Queries automatically hydrate
-changed records into per-owner indexes. Writes use SQLite transactions and generation/revision
+SQLite is the only backend. `Database(":memory:")` gives an ephemeral database; a file
+path persists across restarts. Queries automatically hydrate changed records into per-owner
+indexes. Writes use SQLite transactions and generation/revision
 checks, including when multiple service instances share the database.
 
-Version 0.4 removes the SMK assistant API and its fixed enums. **Existing tables are retained**;
-use the [migration guide](docs/migration-0.4.md) to import them. Unscoped historical assistant
-records require an explicit owner assignment. Imported records retain an archival copy of
-their complete original payload.
-
-The existing user `remember`/`recall`/`hydrate` API, working memory, and short-term stores
-remain available; see [legacy user API](docs/legacy-user-api.md). That API still supports
-optional PostgreSQL. Its records are separate from the typed store until explicitly imported.
+`MemoryService.forget(memory_id, owner_id=...)` hard-deletes a record and every stored copy
+(archives, dream plans, the HNSW snapshot). It is a host call, not a tool operation.
 
 ## Measured performance
 
 A local synthetic run with **50,000 records and 384-dimensional vectors**, using 30 warm
-queries, measured approximately:
+queries and a release build, measured approximately:
 
 | Operation | Median | p95 |
 |---|---:|---:|
-| Unfiltered recall | 152 ms | 202 ms |
-| Recall filtered to about 500 records | 12 ms | 16 ms |
+| Unfiltered recall | 30 ms | 31 ms |
+| Recall filtered to about 500 records | 3.2 ms | 4.3 ms |
 
-Cold recall including hydration took 9.2 seconds. Process peak RSS was about 371 MiB,
-including fixture construction. Each query returned at most five memories; all 12 matching
-preference rules were returned independently of top-k.
+Cold recall including hydration took 1.5 seconds. Process peak RSS was about 300 MiB,
+including fixture construction. Recall ran on one worker thread, with worker CPU time
+equal to wall time. Each query returned at most five memories; all 12 matching preference
+rules were returned independently of top-k.
 
-These are measurements from one container, not latency guarantees or a semantic-quality
-benchmark. Reproduce with `uv run python benchmarks/memory_scale.py`. Compare retrieval
+These are measurements from one machine, not latency guarantees or a semantic-quality
+benchmark. Reproduce with `uv run python benchmarks/memory_scale.py` against a release build
+(`maturin develop --release`); a debug build measured 240 ms unfiltered. `--profile PATH`
+adds a cProfile pass and reports the hottest functions. Compare retrieval
 configurations using `memory_core.memory.evaluation.evaluate_retrieval` and your own labeled
 queries before changing models or adding approximate search.
 
@@ -170,3 +168,28 @@ requires no additional CI service. The [project website](https://magic-man-us.gi
 contains the earlier visual overview; this README and the linked docs describe the 0.4 API.
 
 Package metadata declares the MIT license.
+
+### Native candidate scoring
+
+`RustVectorIndex(dim)` ranks caller-selected string IDs by cosine similarity.
+`upsert(id, vector)`, `remove(id)`, and `search(query, ids, k)` operate on the
+in-memory index; persistence and authorization stay with the caller. Supply only
+authorized IDs to `search`. Equal scores sort by ID, ascending. Scoring releases
+the GIL and uses a native read lock.
+
+Zero vectors are rejected by default. Use `RustVectorIndex(dim, allow_zero=True)`
+for lexical embedders that produce empty vectors; their similarity is zero.
+Non-finite values and dimension mismatches are always rejected.
+
+Existing persistent Claude, OpenAI, and local conversations can use the provider-neutral
+[`SessionContext` integration](docs/persistent-sessions.md) to refresh scoped preferences
+and supporting memory under a caller-measured token budget, while retaining their clients
+and system prompts.
+
+[`ConversationMemory`](docs/conversation-memory.md) builds on it for chat: each user
+message is matched against the index before the reply, and after the reply a relevance
+gate (OpenAI's Decisions API, or any classifier) selects and ranks the parts of the
+exchange worth keeping, and queues them as findings on the same durable write path as
+task capture. Run `uv run python examples/conversation_memory.py` offline.
+
+[Session performance](docs/session-performance.md) records concurrency, retrieval, and cache-residency baselines.

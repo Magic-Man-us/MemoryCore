@@ -1,5 +1,7 @@
 """Explicit failures at the memory boundary."""
 
+from __future__ import annotations
+
 
 class MemoryError(Exception):
     """Base memory service failure."""
@@ -19,3 +21,11 @@ class EmbeddingError(MemoryError):
 
 class ContextRequiredError(MemoryError):
     """A task context receipt is missing, stale, or belongs to another task."""
+
+
+class ContextBudgetError(SchemaError):
+    """Mandatory memory context exceeds the caller's explicit budget."""
+
+
+class RelevanceError(MemoryError):
+    """A relevance gate returned an invalid, incomplete, or mismatched judgment."""

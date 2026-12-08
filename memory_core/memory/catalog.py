@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from sqlalchemy import text
 
 from .errors import SchemaError
@@ -20,19 +22,42 @@ from .models import (
     ValuesResponse,
 )
 
+if TYPE_CHECKING:
+    from .service import MemoryService
 
-def catalog(service, request, owner):
-    with service._lock, service.store.transaction(owner) as session:
+
+def catalog(
+    service: MemoryService,
+    request: DescribeSchemaRequest
+    | ListFieldsRequest
+    | RegisterFieldRequest
+    | ListValuesRequest,
+    owner: str,
+) -> SchemaResponse | FieldsResponse | FieldResponse | ValuesResponse:
+    transaction = (
+        service.store.transaction(owner)
+        if isinstance(request, RegisterFieldRequest)
+        else service.store.read_transaction(
+            owner, embedding_spec=service.spec.model_dump_json()
+        )
+    )
+    with service._owner_lock(owner), transaction as session:
         cache, registry, state = service._snapshot(session, owner)
         if isinstance(request, DescribeSchemaRequest):
             return SchemaResponse(
                 request_schema=REQUEST_ADAPTER.json_schema(),
                 memory_schema=MEMORY_ADAPTER.json_schema(),
-                fields=list(registry.fields.values()),
+                fields=[
+                    field.model_copy(deep=True) for field in registry.fields.values()
+                ],
                 generation=state["generation"],
             )
         if isinstance(request, ListFieldsRequest):
-            return FieldsResponse(fields=list(registry.fields.values()))
+            return FieldsResponse(
+                fields=[
+                    field.model_copy(deep=True) for field in registry.fields.values()
+                ]
+            )
         if isinstance(request, RegisterFieldRequest):
             field = request.definition
             old = registry.fields.get(field.name)
@@ -65,13 +90,15 @@ def catalog(service, request, owner):
             return FieldResponse(definition=field)
         if isinstance(request, ListValuesRequest):
             field = registry.resolve(request.field)
-            # Discover only active values belonging to this owner.
+            # Apply scope before pagination so hidden values cannot affect results.
+            eligible = cache.by_status[Status.ACTIVE]
+            if request.scope is not None:
+                eligible = eligible & cache.eligible(request.scope.project_id)
             values = sorted(
                 (
                     key[1]
                     for key, ids in cache.metadata.postings.get(field.name, {}).items()
-                    if ids & cache.by_status[Status.ACTIVE]
-                    and str(key[1]).startswith(request.prefix)
+                    if ids & eligible and str(key[1]).startswith(request.prefix)
                 ),
                 key=str,
             )

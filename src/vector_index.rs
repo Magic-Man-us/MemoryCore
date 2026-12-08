@@ -5,11 +5,14 @@ use pyo3::prelude::*;
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-fn normalized(v: Vec<f32>, dim: usize) -> Result<Vec<f32>, String> {
+fn normalized(v: Vec<f32>, dim: usize, allow_zero: bool) -> Result<Vec<f32>, String> {
     if v.len() != dim || v.iter().any(|x| !x.is_finite()) {
         return Err("embedding dimension mismatch or non-finite values".into());
     }
     let norm = v.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
+    if norm == 0.0 && allow_zero {
+        return Ok(v);
+    }
     if norm == 0.0 {
         return Err("zero embedding is not searchable".into());
     }
@@ -18,26 +21,47 @@ fn normalized(v: Vec<f32>, dim: usize) -> Result<Vec<f32>, String> {
         .collect())
 }
 
+/// Lanes for the dot product. A single running `f32` sum cannot be auto-vectorized
+/// (float addition is not associative); independent lane sums can.
+const LANES: usize = 8;
+
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let (a_lanes, a_tail) = a.as_chunks::<LANES>();
+    let (b_lanes, b_tail) = b.as_chunks::<LANES>();
+    let mut lanes = [0.0f32; LANES];
+    for (x, y) in a_lanes.iter().zip(b_lanes) {
+        for ((lane, x), y) in lanes.iter_mut().zip(x).zip(y) {
+            *lane += x * y;
+        }
+    }
+    let tail: f32 = a_tail.iter().zip(b_tail).map(|(x, y)| x * y).sum();
+    lanes.iter().sum::<f32>() + tail
+}
+
 #[pyclass(frozen, module = "memory_core._native")]
 pub struct PyVectorIndex {
     dim: usize,
+    allow_zero: bool,
     vectors: RwLock<HashMap<String, Vec<f32>>>,
 }
 
 #[pymethods]
 impl PyVectorIndex {
     #[new]
-    fn new(dim: usize) -> PyResult<Self> {
+    #[pyo3(signature = (dim, *, allow_zero=false))]
+    fn new(dim: usize, allow_zero: bool) -> PyResult<Self> {
         if dim == 0 {
             return Err(PyValueError::new_err("dimension must be positive"));
         }
         Ok(Self {
             dim,
+            allow_zero,
             vectors: RwLock::new(HashMap::new()),
         })
     }
     fn upsert(&self, py: Python<'_>, id: String, vector: Vec<f32>) -> PyResult<()> {
-        let vector = normalized(vector, self.dim).map_err(PyValueError::new_err)?;
+        let vector =
+            normalized(vector, self.dim, self.allow_zero).map_err(PyValueError::new_err)?;
         py.detach(|| {
             self.vectors
                 .write()
@@ -62,14 +86,14 @@ impl PyVectorIndex {
         ids: Vec<String>,
         k: usize,
     ) -> PyResult<Vec<(String, f32)>> {
-        let query = normalized(query, self.dim).map_err(PyValueError::new_err)?;
+        let query = normalized(query, self.dim, self.allow_zero).map_err(PyValueError::new_err)?;
         Ok(py.detach(|| {
             let vectors = self.vectors.read().unwrap_or_else(|e| e.into_inner());
             let mut scores: Vec<_> = ids
                 .into_iter()
                 .filter_map(|id| {
                     vectors.get(&id).map(|v| {
-                        let score: f32 = v.iter().zip(&query).map(|(a, b)| a * b).sum();
+                        let score = dot(v, &query);
                         (id, score)
                     })
                 })
@@ -86,10 +110,34 @@ impl PyVectorIndex {
 mod tests {
     use super::*;
     #[test]
+    fn dot_matches_sequential_sum() {
+        for len in [1, 7, 8, 9, 384, 385] {
+            let a: Vec<f32> = (0..len)
+                .map(|i| ((i * 37 % 101) as f32 - 50.0) / 50.0)
+                .collect();
+            let b: Vec<f32> = (0..len)
+                .map(|i| ((i * 53 % 97) as f32 - 48.0) / 48.0)
+                .collect();
+            let sequential: f64 = a
+                .iter()
+                .zip(&b)
+                .map(|(x, y)| f64::from(*x) * f64::from(*y))
+                .sum();
+            assert!(
+                (f64::from(dot(&a, &b)) - sequential).abs() < 1e-4,
+                "len {len}"
+            );
+        }
+    }
+
+    #[test]
     fn validates_and_normalizes() {
-        assert!(normalized(vec![0.0, 0.0], 2).is_err());
-        assert!(normalized(vec![f32::NAN], 1).is_err());
-        assert!(normalized(vec![1.0], 2).is_err());
-        assert_eq!(normalized(vec![3.0, 4.0], 2).unwrap(), vec![0.6, 0.8]);
+        assert!(normalized(vec![0.0, 0.0], 2, false).is_err());
+        assert!(normalized(vec![f32::NAN], 1, false).is_err());
+        assert!(normalized(vec![1.0], 2, false).is_err());
+        assert_eq!(
+            normalized(vec![3.0, 4.0], 2, false).unwrap(),
+            vec![0.6, 0.8]
+        );
     }
 }

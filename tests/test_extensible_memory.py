@@ -1,14 +1,14 @@
 """Behavior tests for the extensible local memory service and automatic context hook."""
 
 import asyncio
-import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
-from memory_core._native import PyMemoryEngine, PyVectorIndex
 from pydantic import ValidationError
 from sqlalchemy import text
 
-from memory_core import EmbeddingSpec, build_memory_system
+from memory_core import Database, EmbeddingSpec, MemoryService
+from memory_core._native import PyVectorIndex
 from memory_core.memory.errors import (
     ConflictError,
     ContextRequiredError,
@@ -58,11 +58,9 @@ class LocalEmbedder:
 
 @pytest.fixture
 def service(tmp_path):
-    return build_memory_system(
-        sqlite_path=tmp_path / "memory.db",
-        embedding_spec=SPEC,
-        embedder=LocalEmbedder(),
-    ).service
+    return MemoryService(
+        Database(tmp_path / "memory.db"), embedding_spec=SPEC, embedder=LocalEmbedder()
+    )
 
 
 def preference(**overrides):
@@ -413,63 +411,6 @@ async def test_dream_failure_keeps_successful_write_explicit(service):
     assert await service.dream_due("alice")
 
 
-async def test_legacy_migration_preserves_data_without_guessing_ownership(service):
-    from memory_core.memory.migration import import_legacy
-
-    db = service.store.db
-    payload = {
-        "trace_uid": "old",
-        "context_topic": 99,
-        "context_activity": "coding",
-        "summary": "old lesson",
-        "rationale": "why",
-        "tools": [32],
-        "languages": ["python"],
-        "extra": {"custom": "keep"},
-    }
-    with db.session_scope() as session:
-        session.execute(
-            text(
-                "INSERT INTO assistant_traces(trace_uid,created_at,payload,embedding) VALUES (:id,:date,:p,:e)"
-            ),
-            {
-                "id": "old",
-                "date": "2026-01-01",
-                "p": json.dumps(payload),
-                "e": json.dumps(V).encode(),
-            },
-        )
-        session.commit()
-    assert await import_legacy(service, owner_id="alice") == 0
-    assert (
-        await import_legacy(service, owner_id="alice", include_unscoped_assistant=True)
-        == 1
-    )
-    assert (
-        await import_legacy(service, owner_id="alice", include_unscoped_assistant=True)
-        == 0
-    )
-    hit = (await recall(service)).hits[0].memory
-    assert hit.metadata["topics"] == ["legacy_topic_99"]
-    with db.session_scope() as session:
-        archived = session.execute(
-            text("SELECT payload FROM memory_legacy_archive")
-        ).scalar_one()
-        assert json.loads(archived) == payload
-    assert not (await recall(service, "bob")).hits
-
-
-def test_semantic_match_survives_keyword_flood():
-    engine = PyMemoryEngine()
-    for i in range(20):
-        engine.ingest_trace(
-            str(i), "alice", "python dependencies", 0.5, 1, 0, [], [0.0, 1.0]
-        )
-    engine.ingest_trace("best", "alice", "Use uv", 0.5, 1, 0, [], V)
-    hits = engine.search_candidates("alice", "python dependencies", [], 5, V)
-    assert hits[0].trace_uid == "best"
-
-
 def test_generic_native_index_validation_and_selected_ids():
     engine = PyVectorIndex(2)
     engine.upsert("a", V)
@@ -554,7 +495,8 @@ async def test_dream_cursor_visits_records_with_equal_generations(service):
 
 
 async def test_dream_generated_replacement_and_failure_rollback(service):
-    await remember(service, preference(id="source"))
+    # Dreams may rewrite inferred rules; explicit ones are guarded separately.
+    await remember(service, preference(id="source", explicit=False))
 
     async def planner(groups):
         return {
@@ -643,7 +585,8 @@ async def test_boolean_and_numeric_preference_values_are_not_duplicates(service)
 
 
 async def test_dream_multi_change_failure_rolls_back_earlier_change(service):
-    await remember(service, preference(id="source"))
+    # Dreams may rewrite inferred rules; explicit ones are guarded separately.
+    await remember(service, preference(id="source", explicit=False))
 
     async def planner(groups):
         return {
@@ -696,7 +639,7 @@ async def test_local_embedder_never_downloads_or_executes_remote_code(
             seen.update(options)
             assert path == str(tmp_path)
 
-        def get_sentence_embedding_dimension(self):
+        def get_embedding_dimension(self):
             return 2
 
         def encode(self, texts, **options):
@@ -839,3 +782,185 @@ async def test_dream_finds_exact_duplicates_without_semantic_hits(service):
     assert len(result.effective) == 1
     assert result.effective[0].source_refs == ["one", "two"]
     assert result.effective[0].updated_at > second.memory.updated_at
+
+
+async def test_tool_callers_cannot_assert_explicit_preferences(service):
+    from memory_core.runtime.tools import MemoryTools
+
+    tools = MemoryTools(service, owner_id="alice")
+    result = await tools.invoke(
+        {
+            "operation": "remember",
+            "embedding": V,
+            "memory": preference().model_dump(mode="json"),
+        }
+    )
+    assert result["memory"]["explicit"] is False
+    # Host code calling the service directly keeps trusted provenance.
+    direct = await remember(service, preference(value="pip", preference_key="other"))
+    assert direct.memory.explicit is True
+
+
+async def test_inferred_preference_cannot_supersede_explicit(service):
+    first = await remember(service, preference())
+    with pytest.raises(SchemaError, match="inferred preference cannot supersede"):
+        await remember(
+            service,
+            preference(value="pip", explicit=False),
+            decision=Supersede(target_id=first.memory.id, expected_revision=1),
+            expected_generation=first.generation,
+        )
+    flagged = await remember(
+        service,
+        preference(value="pip", explicit=False),
+        decision=FlagConflict(target_id=first.memory.id, expected_revision=1),
+        expected_generation=first.generation,
+    )
+    assert flagged.memory.explicit is False
+    resolved = await service.resolve_prefs(
+        TaskContext(task_id="x", attributes={"languages": ["python"]}),
+        owner_id="alice",
+    )
+    assert not resolved.effective
+    (conflict,) = resolved.conflicts
+    assert sorted(m.value for m in conflict.memories) == ["pip", "uv"]
+
+
+async def test_dream_replacement_cannot_supersede_explicit_preference(service):
+    from memory_core.memory.models import DreamChange, DreamProposal
+
+    first = await remember(service, preference())
+
+    async def planner(groups):
+        return DreamProposal(
+            changes=[
+                DreamChange(
+                    memory=preference(value="pip"),
+                    decision=Supersede(target_id=first.memory.id, expected_revision=1),
+                )
+            ]
+        )
+
+    service.dream_planner = planner
+    plan = await service.dream(owner_id="alice")
+    with pytest.raises(SchemaError, match="inferred preference cannot supersede"):
+        await service.apply_dream(plan.plan.id, owner_id="alice")
+    resolved = await service.resolve_prefs(
+        TaskContext(task_id="x", attributes={"languages": ["python"]}),
+        owner_id="alice",
+    )
+    assert [m.value for m in resolved.effective] == ["uv"]
+
+
+def observation(uid, **window):
+    return ObservationMemory(
+        id=uid, summary=f"Fact {uid}", observation=f"Fact {uid}", **window
+    )
+
+
+async def test_validity_window_bounds_recall_and_as_of(service):
+    now = datetime.now(UTC)
+    day = timedelta(days=1)
+    await remember(service, observation("current"))
+    await remember(service, observation("expired", valid_until=now - day))
+    await remember(service, observation("future", valid_from=now + day))
+    await remember(
+        service, observation("window", valid_from=now - day, valid_until=now + day)
+    )
+
+    def ids(response):
+        return {hit.memory.id for hit in response.hits}
+
+    assert ids(await recall(service)) == {"current", "window"}
+    assert ids(await recall(service, as_of=now + 2 * day)) == {"current", "future"}
+    assert ids(await recall(service, as_of=now - 2 * day)) == {"current", "expired"}
+
+
+async def test_expired_preference_is_not_resolved(service):
+    past = datetime.now(UTC) - timedelta(days=1)
+    await remember(service, preference(preference_key="old.rule", valid_until=past))
+    await remember(service, preference())
+    resolved = await service.resolve_prefs(
+        TaskContext(task_id="x", attributes={"languages": ["python"]}),
+        owner_id="alice",
+    )
+    assert [m.preference_key for m in resolved.effective] == ["python.package_manager"]
+    assert not resolved.conflicts
+
+
+def test_validity_window_must_be_ordered_and_aware():
+    now = datetime.now(UTC)
+    with pytest.raises(ValidationError, match="valid_until must be after valid_from"):
+        observation("bad", valid_from=now, valid_until=now)
+    with pytest.raises(ValidationError):
+        observation("naive", valid_until=datetime(2030, 1, 1))
+
+
+async def test_context_receipt_expires_at_next_validity_boundary(service, monkeypatch):
+    from memory_core.memory import service as service_module
+
+    now = datetime.now(UTC)
+    clock = [now]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    monkeypatch.setattr(service_module, "datetime", Clock)
+    await remember(
+        service,
+        preference(preference_key="later.rule", valid_from=now + timedelta(hours=1)),
+    )
+    context = TaskContext(task_id="t", attributes={"languages": ["python"]})
+    prepared = await service.prepare_task_context(context, owner_id="alice")
+    assert not prepared.preferences.effective
+    await service.validate_context(prepared.receipt, context, owner_id="alice")
+    clock[0] = now + timedelta(hours=2)
+    with pytest.raises(ContextRequiredError):
+        await service.validate_context(prepared.receipt, context, owner_id="alice")
+
+
+def test_validity_window_orders_instants_across_dst_fold():
+    from zoneinfo import ZoneInfo
+
+    new_york = ZoneInfo("America/New_York")
+    first = datetime(2026, 11, 1, 1, 30, tzinfo=new_york, fold=0)
+    second = datetime(2026, 11, 1, 1, 30, tzinfo=new_york, fold=1)
+    memory = observation("fold", valid_from=first, valid_until=second)
+    assert memory.valid_until - memory.valid_from == timedelta(hours=1)
+    assert memory.valid_from.tzinfo is UTC
+
+
+async def test_corrupt_embedding_cell_hydrates_without_a_vector(service):
+    from memory_core.memory.service import MemoryService
+    from memory_core.storage import Database
+
+    await remember(service, observation("good"))
+    await remember(service, observation("corrupt"))
+    with service.store.db.session_scope() as session:
+        session.execute(
+            text("UPDATE memories_v1 SET embedding=:e WHERE id='corrupt'"),
+            {"e": b"MCV1bad"},
+        )
+        session.commit()
+    fresh = MemoryService(
+        Database(service.store.db.engine.url.database),
+        embedding_spec=SPEC,
+        embedder=LocalEmbedder(),
+    )
+    hits = await recall(fresh)
+    assert [hit.memory.id for hit in hits.hits] == ["good"]
+
+
+async def test_dream_plan_skips_records_with_corrupt_embeddings(service):
+    await remember(service, observation("good"))
+    await remember(service, observation("corrupt"))
+    with service.store.db.session_scope() as session:
+        session.execute(
+            text("UPDATE memories_v1 SET embedding=:e WHERE id='corrupt'"),
+            {"e": b"MCV1bad"},
+        )
+        session.commit()
+    planned = await service.call(DreamPlanRequest(batch_size=8), owner_id="alice")
+    assert "corrupt" not in {group.memory.id for group in planned.plan.groups}
