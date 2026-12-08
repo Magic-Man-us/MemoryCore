@@ -600,7 +600,8 @@ async def test_legacy_capture_is_searchable_when_after_reply_returns(
         **options,
     )
     draft = await chat.before_reply(turn("Remember this"))
-    report = await chat.after_reply(draft, Exchange(user_text=UV))
+    exchange = Exchange(user_text=UV)
+    report = await chat.after_reply(draft, exchange)
     assert isinstance(report, CaptureReport)
     (segment,) = report.segments
     assert isinstance(segment, CapturedSegment)
@@ -609,6 +610,8 @@ async def test_legacy_capture_is_searchable_when_after_reply_returns(
     (hit,) = await recall(memory, UV, filter=Eq(field="speaker", value="user"))
     assert hit.memory.id == segment.memory_id
     assert hit.memory.metadata["importance"] == 0.8
+    replay = await chat.capture(CONTEXT, exchange)
+    assert (replay.job_ids, replay.saved) == (report.job_ids, report.saved)
     duplicate = await chat.capture(CONTEXT, Exchange(user_text=UV))
     assert duplicate.segments[0].outcome is CaptureOutcome.DUPLICATE
     assert duplicate.segments[0].memory_id == segment.memory_id

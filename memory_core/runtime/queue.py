@@ -165,6 +165,19 @@ class Queue:
         )
         return job_id
 
+    def has_finding_event(self, owner: str, task_id: str, event_id: str) -> bool:
+        """Check whether a finding has already entered the worker's replay path."""
+        with self.service.store.read_transaction(owner) as session:
+            return (
+                session.execute(
+                    text("""SELECT 1 FROM memory_events WHERE owner=:o AND task_id=:t AND id=:id
+                        UNION ALL SELECT 1 FROM memory_event_archives
+                        WHERE owner=:o AND task_id=:t AND id=:id LIMIT 1"""),
+                    {"o": owner, "t": task_id, "id": "finding:" + event_id},
+                ).first()
+                is not None
+            )
+
     def schedule_dream(self, session: Session, owner: str) -> None:
         state = self.service.store.state(session, owner)
         if state["writes"] - state["dream_writes"] < self.policy.dream_after_writes:

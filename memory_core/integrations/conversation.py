@@ -432,6 +432,7 @@ class ConversationMemory:
         segment: Segment,
         verdict: RelevanceVerdict,
     ) -> JudgedSegment:
+        event_id = f"conversation:{exchange.turn_id}:{segment.index}"
         metadata = None
         if isinstance(self.policy, CapturePolicy):
             if not self._fields_ready:
@@ -441,24 +442,36 @@ class ConversationMemory:
                         owner_id=self._owner_id,
                     )
                 self._fields_ready = True
-            recalled = await self._memory.call(
-                RecallRequest(
-                    query=segment.text, project_id=context.project_id, limit=1
-                ),
-                owner_id=self._owner_id,
+            replay = await asyncio.to_thread(
+                self._memory.queue.has_finding_event,
+                self._owner_id,
+                context.task_id,
+                event_id,
             )
-            if recalled.hits and recalled.hits[0].score >= self.policy.duplicate_score:
-                return _result(
-                    segment,
-                    verdict,
-                    SegmentOutcome.DUPLICATE,
-                    memory_id=recalled.hits[0].memory.id,
+            if not replay:
+                recalled = await self._memory.call(
+                    RecallRequest(
+                        query=segment.text, project_id=context.project_id, limit=1
+                    ),
+                    owner_id=self._owner_id,
                 )
+                if (
+                    recalled.hits
+                    and recalled.hits[0].score >= self.policy.duplicate_score
+                ):
+                    return _result(
+                        segment,
+                        verdict,
+                        SegmentOutcome.DUPLICATE,
+                        memory_id=recalled.hits[0].memory.id,
+                    )
             metadata = {
                 "speaker": segment.speaker.value,
                 "importance": round(verdict.importance, 4),
             }
-        job_id = await self._record(context.task_id, exchange, segment, metadata)
+        job_id = await self._record(
+            context.task_id, exchange, segment, event_id, metadata
+        )
         if metadata is not None:
             job = await self._memory.worker.run_capture(
                 owner_id=self._owner_id, job_id=job_id
@@ -479,10 +492,9 @@ class ConversationMemory:
         task_id: str,
         exchange: Exchange,
         segment: Segment,
+        event_id: str,
         metadata: dict[str, str | float] | None,
     ) -> str:
-        # The event ID makes a retried exchange return its original job.
-        event_id = f"conversation:{exchange.turn_id}:{segment.index}"
         request = RecordFindingRequest(
             task_id=task_id,
             event_id=event_id,
