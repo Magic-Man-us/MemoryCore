@@ -9,5 +9,6 @@ cache/
 # Analysis cache files (if stored at root level)
 workspace-analysis.json
 ports.json
+/port_config.json
 atlas.json
 workspace-atlas.json
