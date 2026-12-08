@@ -93,9 +93,7 @@ class Worker:
                 )
 
                 def next_owner() -> str | None:
-                    with (
-                        self.service.store.db.session_scope() as session,
-                    ):
+                    with (self.service.store.db.session_scope() as session,):
                         return session.execute(
                             text(
                                 "SELECT owner FROM memory_owners WHERE owner>:o ORDER BY owner LIMIT 1"

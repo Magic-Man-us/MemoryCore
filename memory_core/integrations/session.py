@@ -158,11 +158,15 @@ class SessionContext:
                 supporting=rendering.prepared.supporting,
                 receipt=prepared.receipt,
                 withdrawn=rendering.prepared.withdrawn,
-                update=ContextUpdate.UNCHANGED
-                if unchanged
-                else ContextUpdate.INITIAL
-                if previous is None
-                else ContextUpdate.UPDATED,
+                update=(
+                    ContextUpdate.UNCHANGED
+                    if unchanged
+                    else (
+                        ContextUpdate.INITIAL
+                        if previous is None
+                        else ContextUpdate.UPDATED
+                    )
+                ),
                 text="" if unchanged else rendering.text,
                 used_tokens=0 if unchanged else rendering.used,
                 omitted_supporting=rendering.omitted_supporting,

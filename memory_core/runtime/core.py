@@ -411,8 +411,10 @@ class MemoryCore:
                 self.queue.transaction(owner) as session,
             ):
                 session.execute(
-                    text("""INSERT OR IGNORE INTO memory_tasks
-                    (owner,id,context,objective,sources) VALUES (:o,:t,:c,:q,:s)"""),
+                    text(
+                        """INSERT OR IGNORE INTO memory_tasks
+                    (owner,id,context,objective,sources) VALUES (:o,:t,:c,:q,:s)"""
+                    ),
                     {
                         "o": owner,
                         "t": context.task_id,
@@ -465,8 +467,10 @@ class MemoryCore:
                     raise ConflictError("task completion is immutable")
                 ids = (
                     session.execute(
-                        text("""SELECT job_id FROM memory_events
-                    WHERE owner=:o AND task_id=:t AND (id='outcome' OR id LIKE 'completion:%') ORDER BY id"""),
+                        text(
+                            """SELECT job_id FROM memory_events
+                    WHERE owner=:o AND task_id=:t AND (id='outcome' OR id LIKE 'completion:%') ORDER BY id"""
+                        ),
                         {"o": owner, "t": request.task_id},
                     )
                     .scalars()
@@ -575,9 +579,11 @@ class MemoryCore:
             )
             return MaintenanceResponse(
                 jobs=[self.queue.view(r) for r in rows[: request.limit]],
-                next_offset=request.offset + request.limit
-                if len(rows) > request.limit
-                else None,
+                next_offset=(
+                    request.offset + request.limit
+                    if len(rows) > request.limit
+                    else None
+                ),
             )
 
     def _review(self, request: ReviewJobRequest, owner: str) -> ReviewResponse:
@@ -601,8 +607,10 @@ class MemoryCore:
                 raise ConflictError("proposal is stale; retry the job to replan")
             result["approved"] = request.accept
             session.execute(
-                text("""UPDATE memory_jobs SET status=:s,result=:r,attempts=0,available=0
-                WHERE owner=:o AND id=:id"""),
+                text(
+                    """UPDATE memory_jobs SET status=:s,result=:r,attempts=0,available=0
+                WHERE owner=:o AND id=:id"""
+                ),
                 {
                     "o": owner,
                     "id": request.job_id,
@@ -623,9 +631,11 @@ class MemoryCore:
     def _retry(self, request: RetryJobRequest, owner: str) -> RetryResponse:
         with self.service._owner_lock(owner), self.queue.transaction(owner) as session:
             changed = session.execute(
-                text("""UPDATE memory_jobs SET status='pending',
+                text(
+                    """UPDATE memory_jobs SET status='pending',
                 attempts=0,available=0,result=NULL,error=NULL,token=NULL,lease_until=NULL
-                WHERE owner=:o AND id=:id AND status IN ('failed','proposed','rejected')"""),
+                WHERE owner=:o AND id=:id AND status IN ('failed','proposed','rejected')"""
+                ),
                 {"o": owner, "id": request.job_id},
             ).rowcount  # pyright: ignore[reportAttributeAccessIssue]  # a DML execute returns a CursorResult
             if not changed:

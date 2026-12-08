@@ -179,11 +179,11 @@ class Queue:
         self, owner: str, task_id: str, event_ids: list[str]
     ) -> set[str]:
         """Return finding IDs that have entered the worker's replay path."""
-        query = text("""SELECT id FROM memory_events WHERE owner=:o AND task_id=:t AND id IN :ids
+        query = text(
+            """SELECT id FROM memory_events WHERE owner=:o AND task_id=:t AND id IN :ids
                         UNION SELECT id FROM memory_event_archives
-                        WHERE owner=:o AND task_id=:t AND id IN :ids""").bindparams(
-            bindparam("ids", expanding=True)
-        )
+                        WHERE owner=:o AND task_id=:t AND id IN :ids"""
+        ).bindparams(bindparam("ids", expanding=True))
         with self.service.store.read_transaction(owner) as session:
             rows = session.execute(
                 query,
