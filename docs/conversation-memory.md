@@ -169,6 +169,11 @@ Capture never raises for gate or queue failures, because the reply has already b
 delivered. `report.error` holds the exception type name, and segments queued before
 the failure stay queued. `unjudged_segments` counts segments beyond `max_segments`.
 
+Capture snapshots the supplied task context and exchange before awaiting the gate,
+so changes to the host's context attributes during the provider call do not alter
+the recorded turn. Retrying requires the original context as well as the original
+`Exchange`.
+
 Persist the original `Exchange` to retry after a timeout or restart. The first
 successful gate result is stored as scores and a digest of the input. Concurrent
 retries reuse the winning selection, even if the gate would now choose different

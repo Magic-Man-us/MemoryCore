@@ -9,8 +9,13 @@ import pytest
 from sqlalchemy import text
 
 from memory_core import Database, MemoryCore, MemoryService
-from memory_core.integrations import Exchange, SegmentOutcome
-from memory_core.memory.models import TaskContext
+from memory_core.integrations import CapturePolicy, Exchange, SegmentOutcome
+from memory_core.memory.models import (
+    FieldDefinition,
+    FieldType,
+    RegisterFieldRequest,
+    TaskContext,
+)
 from memory_core.runtime import RetentionPolicy, TaskOutcome
 from memory_core.runtime.models import CompleteTaskRequest, RecordFindingRequest
 from tests import test_conversation_memory as fixtures
@@ -287,3 +292,43 @@ async def test_blank_turn_identity_cannot_be_reused_for_new_content(memory):
     assert replay.error == "ConflictError"
     assert gate.requests == []
     assert await jobs(memory) == {}
+
+
+@pytest.mark.parametrize("immediate", [False, True])
+async def test_capture_snapshots_context_before_awaiting_gate(memory, immediate):
+    """Host mutations during provider latency must not change persisted input."""
+    await memory.call(
+        RegisterFieldRequest(
+            definition=FieldDefinition(name="environment", type=FieldType.KEYWORD)
+        ),
+        owner_id="alice",
+    )
+    context = TaskContext(
+        task_id="chat", project_id="app", attributes={"environment": "original"}
+    )
+    original_context = TaskContext.model_validate_json(context.model_dump_json())
+    exchange = Exchange(user_text=UV)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed_gate(request):
+        entered.set()
+        await release.wait()
+        return await Gate(default=(1, 1))(request)
+
+    chat = conversation(memory, delayed_gate)
+    if immediate:
+        chat.policy = CapturePolicy()
+    pending = asyncio.create_task(chat.capture(context, exchange))
+    await entered.wait()
+    context.attributes["environment"] = "changed"
+    release.set()
+    report = await pending
+    await drain(memory)
+
+    assert report.error is None
+    (hit,) = await recall(memory, UV, limit=10)
+    assert hit.memory.metadata["environment"] == "original"
+    replay = await chat.capture(original_context, exchange)
+    assert replay.error is None
+    assert replay.job_ids == report.job_ids

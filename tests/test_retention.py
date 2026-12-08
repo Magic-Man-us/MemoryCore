@@ -2,6 +2,7 @@
 
 import time
 import zlib
+from pathlib import Path
 
 import pytest
 from sqlalchemy import text
@@ -176,4 +177,47 @@ async def test_applied_plan_archive_preserves_replay_guard(tmp_path):
     assert (await memory.maintain(owner_id="alice")).archived_plans == 1
     with pytest.raises(ConflictError, match="already applied"):
         await memory.service.apply_dream(plan_id, owner_id="alice")
+    memory.service.store.db.engine.dispose()
+
+
+@pytest.mark.parametrize("finding_count", [1, 12])
+async def test_completion_replay_preserves_archived_job_references(
+    tmp_path: Path, finding_count: int
+) -> None:
+    """Identical completion retries retain every original job reference after archival."""
+    memory = runtime(tmp_path / "completion-replay.db")
+    task = memory.task(
+        owner_id="alice", context=TaskContext(task_id="t"), objective="Learn a fact"
+    )
+    await task.__aenter__()
+    finding = Finding(
+        statement="A supported fact",
+        evidence=[
+            Evidence(id="source", uri="local:source", excerpt="A supported fact")
+        ],
+    )
+    outcome = TaskOutcome(status="succeeded", summary="Learned")
+    findings = [
+        finding.model_copy(update={"statement": f"Supported fact {i}"})
+        for i in range(finding_count)
+    ]
+    original = await task.complete(outcome, findings=findings)
+    assert (await task.complete(outcome, findings=findings)).job_ids == original.job_ids
+    while await memory.worker.run_once():
+        pass
+    with memory.queue.transaction("alice") as session:
+        session.execute(
+            text("UPDATE memory_job_retention SET completed_at=:t"),
+            {"t": time.time() - 3 * 86400},
+        )
+    assert (await memory.maintain(owner_id="alice")).archived_events == 2
+    replay = await task.complete(outcome, findings=findings)
+    assert replay.job_ids == original.job_ids
+    while (await memory.maintain(owner_id="alice")).archived_events:
+        pass
+    assert (await task.complete(outcome, findings=findings)).job_ids == original.job_ids
+    with pytest.raises(ConflictError, match="completion is immutable"):
+        await task.complete(
+            outcome.model_copy(update={"summary": "Changed"}), findings=findings
+        )
     memory.service.store.db.engine.dispose()
