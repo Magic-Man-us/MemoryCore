@@ -38,7 +38,8 @@ class TaskSession:
     ) -> None:
         self.runtime, self.owner = runtime, owner
         self.context, self.objective = context, objective
-        self.prepared = None
+        self.prepared: PreparedTask | None = None
+        self._cached: PreparedTask | None = None
 
     async def __aenter__(self) -> Self:
         response = await self.runtime.call(
@@ -59,10 +60,16 @@ class TaskSession:
         return False
 
     async def prepare(self) -> PreparedTask:
-        self.prepared = await self.runtime.call(
-            PrepareTaskRequest(task_id=self.context.task_id),
-            owner_id=self.owner,
+        """Return current task context, reusing retrieval while the receipt is valid."""
+        return await self._prepare(guard=False)
+
+    async def _prepare(self, *, guard: bool) -> PreparedTask:
+        self._cached = await self.runtime._prepare_task(
+            PrepareTaskRequest(task_id=self.context.task_id, guard=guard),
+            self.owner,
+            cached=self._cached,
         )
+        self.prepared = self._cached.model_copy(deep=True)
         return self.prepared
 
     async def require_knowledge(self, gap: KnowledgeGap) -> KnowledgeResponse:
@@ -93,11 +100,7 @@ class TaskSession:
 
     async def before_action(self) -> PreparedTask:
         """Refresh context, then refuse conflicts or unresolved declared gaps."""
-        self.prepared = await self.runtime.call(
-            PrepareTaskRequest(task_id=self.context.task_id, guard=True),
-            owner_id=self.owner,
-        )
-        return self.prepared
+        return await self._prepare(guard=True)
 
     async def execute[ResultT](
         self, action: Callable[[PreparedTask], Awaitable[ResultT]]

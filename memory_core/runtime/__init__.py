@@ -1,5 +1,8 @@
 """Task sessions, evidence-backed knowledge resolution, and durable maintenance."""
 
+from memory_core.memory.errors import ContextBudgetError
+
+from .context import render_task_context
 from .core import MemoryCore
 from .models import (
     Evidence,
@@ -17,6 +20,7 @@ from .retention import RetentionPolicy, RetentionResult
 from .tools import MemoryTools
 
 __all__ = [
+    "ContextBudgetError",
     "Evidence",
     "Finding",
     "KnowledgeGap",
@@ -31,4 +35,5 @@ __all__ = [
     "TaskOutcome",
     "TaskRunResult",
     "UnresolvedKnowledge",
+    "render_task_context",
 ]
