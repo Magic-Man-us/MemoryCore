@@ -37,8 +37,18 @@ conversation transcript, excluding previously injected memory blocks.
 from memory_core.memory.models import TaskContext
 from memory_core.runtime import render_task_context
 
-async def chat_turn(memory, *, owner_id, task_id, project_id, user_text,
-                    history, trusted_instructions, generate):
+
+async def chat_turn(
+    memory,
+    *,
+    owner_id,
+    task_id,
+    project_id,
+    user_text,
+    history,
+    trusted_instructions,
+    generate,
+):
     context = TaskContext(
         task_id=task_id,
         project_id=project_id,
