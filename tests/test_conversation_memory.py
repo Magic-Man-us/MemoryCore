@@ -9,8 +9,6 @@ import pytest
 
 from memory_core import Database, EmbeddingSpec, MemoryCore, MemoryService
 from memory_core.integrations import (
-    CaptureOutcome,
-    CapturePolicy,
     ContextUpdate,
     ConversationMemory,
     DecisionsRelevanceGate,
@@ -18,38 +16,42 @@ from memory_core.integrations import (
     RelevanceInput,
     RelevanceVerdict,
     Segment,
+    SegmentOutcome,
+    SelectionPolicy,
     Speaker,
     TurnRequest,
 )
 from memory_core.integrations.conversation import split_segments
-from memory_core.memory.errors import RelevanceError, SchemaError
+from memory_core.memory.errors import ConflictError, RelevanceError
 from memory_core.memory.models import (
+    AttachEvidence,
     Eq,
     FieldDefinition,
     FieldType,
     ObservationMemory,
     ProjectScope,
-    Range,
     RecallRequest,
     RegisterFieldRequest,
     TaskContext,
     UserScope,
 )
-from memory_core.runtime import MaintenancePolicy
+from memory_core.runtime import MaintenancePolicy, TaskOutcome
+from memory_core.runtime.models import (
+    BeginTaskRequest,
+    CompleteTaskRequest,
+    MaintenanceStatusRequest,
+)
 
 DIMENSIONS = 64
 UV = "I always use uv for Python packages."
 SPINNAKER = "We deploy every service with Spinnaker pipelines."
+CONTEXT = TaskContext(task_id="chat", project_id="app")
 
 
 class Embedder:
     """Hashed bag of words: shared words give a positive cosine, deterministic."""
 
-    def __init__(self):
-        self.batches = []
-
     async def embed(self, texts):
-        self.batches.append(list(texts))
         vectors = []
         for text in texts:
             vector = [0.0] * DIMENSIONS
@@ -84,20 +86,21 @@ class Gate:
 
 
 @pytest.fixture
-def runtime(tmp_path):
-    embedder = Embedder()
-    memory = MemoryCore(
+def memory(tmp_path):
+    runtime = MemoryCore(
         MemoryService(
             Database(tmp_path / "conversation.db"),
             embedding_spec=EmbeddingSpec(
                 model_id="fixture", revision="1", dimensions=DIMENSIONS
             ),
-            embedder=embedder,
+            embedder=Embedder(),
         ),
-        maintenance=MaintenancePolicy(background=False, dream_after_writes=10000),
+        maintenance=MaintenancePolicy(
+            background=False, retry_seconds=0, dream_after_writes=10000
+        ),
     )
-    yield memory, embedder
-    memory.service.store.db.dispose()
+    yield runtime
+    runtime.service.store.db.dispose()
 
 
 def conversation(memory, gate, *, owner="alice", **policy):
@@ -106,7 +109,7 @@ def conversation(memory, gate, *, owner="alice", **policy):
         owner_id=owner,
         gate=gate,
         count_tokens=len,
-        policy=CapturePolicy(**policy),
+        policy=SelectionPolicy(**policy),
     )
 
 
@@ -117,6 +120,17 @@ def turn(text, *, task="chat", project="app", budget=20000, limit=5):
         max_tokens=budget,
         limit=limit,
     )
+
+
+async def drain(memory):
+    """What the background worker does when the host runs `async with memory`."""
+    while await memory.worker.run_once():
+        pass
+
+
+async def jobs(memory, *, owner="alice"):
+    response = await memory.call(MaintenanceStatusRequest(), owner_id=owner)
+    return {job.id: job for job in response.jobs}
 
 
 async def recall(memory, query, *, owner="alice", project="app", **kwargs):
@@ -132,7 +146,7 @@ def test_segments_follow_paragraphs_fences_and_bounds():
         user_text=f"Hello.\n\n\n{UV}\n...\n\n---",
         assistant_text=f"Here is the code:\n{code}\n\n" + "Long sentence here. " * 10,
     )
-    segments, unjudged = split_segments(exchange, CapturePolicy(max_segment_chars=64))
+    segments, unjudged = split_segments(exchange, SelectionPolicy(max_segment_chars=64))
     assert unjudged == 0
     assert [s.index for s in segments] == list(range(len(segments)))
     assert [(s.speaker, s.text) for s in segments[:3]] == [
@@ -149,19 +163,18 @@ def test_segments_follow_paragraphs_fences_and_bounds():
 def test_segments_split_unbroken_text_and_respect_limits_and_sides():
     exchange = Exchange(user_text="a" * 150, assistant_text="one\n\ntwo\n\nthree")
     segments, unjudged = split_segments(
-        exchange, CapturePolicy(max_segment_chars=64, max_segments=4)
+        exchange, SelectionPolicy(max_segment_chars=64, max_segments=4)
     )
     assert [len(s.text) for s in segments[:3]] == [64, 64, 22]
     assert (segments[3].text, unjudged) == ("one", 2)
-    only_user, _ = split_segments(exchange, CapturePolicy(capture_assistant=False))
+    only_user, _ = split_segments(exchange, SelectionPolicy(capture_assistant=False))
     assert {s.speaker for s in only_user} == {Speaker.USER}
-    assert split_segments(Exchange(user_text=" \n?!\n"), CapturePolicy()) == ([], 0)
+    assert split_segments(Exchange(user_text=" \n?!\n"), SelectionPolicy()) == ([], 0)
 
 
-async def test_capture_gates_ranks_and_saves_with_embeddings(runtime):
-    memory, embedder = runtime
+async def test_capture_selects_ranks_and_queues_findings(memory):
     gate = Gate({"uv": (0.9, 0.5), "Spinnaker": (0.8, 1.0), "tabs": (0.7, 0.2)})
-    chat = conversation(memory, gate, max_saved=2)
+    chat = conversation(memory, gate, max_selected=2)
     draft = await chat.before_reply(turn("Hello!"))
     assert (draft.update, draft.supporting) == (ContextUpdate.INITIAL, [])
     report = await chat.after_reply(
@@ -174,39 +187,59 @@ async def test_capture_gates_ranks_and_saves_with_embeddings(runtime):
     )
     assert report.error is None and report.unjudged_segments == 0
     assert [(s.segment.text, s.outcome) for s in report.segments] == [
-        ("Hello!", CaptureOutcome.IRRELEVANT),
-        (UV, CaptureOutcome.SAVED),
-        ("I indent with tabs.", CaptureOutcome.RANKED_OUT),
-        ("Noted.", CaptureOutcome.IRRELEVANT),
-        (SPINNAKER, CaptureOutcome.SAVED),
+        ("Hello!", SegmentOutcome.IRRELEVANT),
+        (UV, SegmentOutcome.QUEUED),
+        ("I indent with tabs.", SegmentOutcome.RANKED_OUT),
+        ("Noted.", SegmentOutcome.IRRELEVANT),
+        (SPINNAKER, SegmentOutcome.QUEUED),
     ]
-    assert len(report.saved) == 2
-    # One gate call per turn and one embedding batch for the kept segments, by rank.
-    assert len(gate.requests) == 1
-    assert embedder.batches[-1] == [SPINNAKER, UV]
+    assert len(gate.requests) == 1 and len(report.job_ids) == 2
 
-    hits = await recall(memory, "Spinnaker pipelines deploy")
-    stored = hits[0].memory
+    # Nothing is written by the conversation layer itself: the queue is the write path.
+    queued = await jobs(memory)
+    assert set(queued) == set(report.job_ids)
+    assert {job.status for job in queued.values()} == {"pending"}
+    assert await recall(memory, "Spinnaker pipelines deploy") == []
+
+    await drain(memory)
+    done = await jobs(memory)
+    assert {job.status for job in done.values()} == {"done"}
+    stored = (await recall(memory, "Spinnaker pipelines deploy"))[0].memory
     assert isinstance(stored, ObservationMemory)
+    assert stored.id == done[report.segments[4].job_id].result.memory_id
     assert (stored.summary, stored.observation) == (SPINNAKER, SPINNAKER)
     assert stored.scope == ProjectScope(project_id="app")
     assert stored.source_refs == ["conversation:t1:assistant:4"]
-    assert stored.metadata == {"speaker": "assistant", "importance": 1.0}
-    by_user = await recall(
-        memory, "packages", filter=Eq(field="speaker", value="user"), limit=10
-    )
-    assert [h.memory.summary for h in by_user] == [UV]
-    important = await recall(
-        memory, "deploy", filter=Range(field="importance", minimum=0.9), limit=10
-    )
-    assert [h.memory.summary for h in important] == [SPINNAKER]
+    assert len(await recall(memory, "uv Spinnaker tabs", limit=10)) == 2
 
 
-async def test_next_turn_recalls_what_the_previous_turn_captured(runtime):
-    memory, _ = runtime
+async def test_captured_memory_carries_the_task_attributes(memory):
+    await memory.call(
+        RegisterFieldRequest(
+            definition=FieldDefinition(name="language", type=FieldType.KEYWORD)
+        ),
+        owner_id="alice",
+    )
+    context = TaskContext(
+        task_id="chat", project_id="app", attributes={"language": "python"}
+    )
     chat = conversation(memory, Gate({"uv": (0.9, 1.0)}))
+    await chat.capture(context, Exchange(user_text=UV))
+    await drain(memory)
+    hits = await recall(
+        memory, "packages", filter=Eq(field="language", value="python"), limit=10
+    )
+    assert [hit.memory.summary for hit in hits] == [UV]
+    assert hits[0].memory.metadata == {"language": "python"}
+
+
+async def test_next_turn_recalls_what_the_previous_turn_captured(memory):
+    gate = Gate({"uv": (0.9, 1.0)})
+    chat = conversation(memory, gate)
     first = await chat.before_reply(turn("Remember this."))
     await chat.after_reply(first, Exchange(user_text=UV, assistant_text="Noted."))
+    assert gate.requests[-1].known == []
+    await drain(memory)
 
     second = await chat.before_reply(turn("Which tool for Python packages?"))
     assert second.update is ContextUpdate.UPDATED
@@ -215,7 +248,9 @@ async def test_next_turn_recalls_what_the_previous_turn_captured(runtime):
     report = await chat.after_reply(
         second, Exchange(user_text="Which tool for Python packages?")
     )
-    assert report.saved == []
+    # The gate is told what the model was already given, so echoes are not new.
+    assert gate.requests[-1].known == [UV]
+    assert report.job_ids == []
     # A different question that selects the same memory is not injected again.
     third = await chat.before_reply(turn("Remind me about Python packages, uv?"))
     assert (third.update, third.text, third.used_tokens) == (
@@ -233,29 +268,61 @@ async def test_next_turn_recalls_what_the_previous_turn_captured(runtime):
     assert blank.supporting == []
 
 
-async def test_repeated_statement_is_a_duplicate_not_a_second_memory(runtime):
-    memory, _ = runtime
-    chat = conversation(memory, Gate({"uv": (0.9, 1.0)}))
-    context = TaskContext(task_id="chat", project_id="app")
-    first = await chat.capture(context, Exchange(turn_id="t1", user_text=UV))
-    again = await chat.capture(
-        context, Exchange(turn_id="t2", user_text=UV, assistant_text=f"Yes. {UV}")
+async def test_known_notes_are_bounded_and_deduplicated(memory):
+    gate = Gate()
+    chat = conversation(memory, gate, max_known=2, max_segment_chars=64)
+    await chat.capture(
+        CONTEXT, Exchange(user_text=UV), known=["a" * 100, "a" * 100, " ", "b", "c"]
     )
-    assert [s.outcome for s in first.segments] == [CaptureOutcome.SAVED]
-    assert [s.outcome for s in again.segments] == [CaptureOutcome.DUPLICATE] * 2
-    assert {s.memory_id for s in again.segments} == set(first.saved)
-    assert again.saved == []
+    assert gate.requests[0].known == ["a" * 64, "b"]
+
+
+async def test_retried_exchange_returns_the_same_jobs(memory):
+    chat = conversation(memory, Gate({"uv": (0.9, 1.0)}))
+    exchange = Exchange(turn_id="t1", user_text=UV)
+    first = await chat.capture(CONTEXT, exchange)
+    again = await conversation(memory, Gate({"uv": (0.9, 1.0)})).capture(
+        CONTEXT, exchange
+    )
+    assert first.job_ids == again.job_ids and len(first.job_ids) == 1
+    await drain(memory)
     assert len(await recall(memory, UV, limit=10)) == 1
+    # The same turn ID with different content is refused by the event log.
+    changed = await chat.capture(CONTEXT, Exchange(turn_id="t1", user_text=UV))
+    assert changed.error == ConflictError.__name__
+    assert [s.outcome for s in changed.segments] == [SegmentOutcome.FAILED]
+    assert len(await jobs(memory)) == 1
 
 
-async def test_capture_is_scoped_to_owner_and_project(runtime):
-    memory, _ = runtime
+async def test_reconciler_changes_wait_for_review(memory):
+    chat = conversation(memory, Gate({"uv": (0.9, 1.0), "Spinnaker": (0.9, 1.0)}))
+    await chat.capture(CONTEXT, Exchange(user_text=UV))
+    await drain(memory)
+
+    async def reconciler(incoming, neighbors):
+        return AttachEvidence(
+            target_id=neighbors[0].memory.id,
+            expected_revision=neighbors[0].memory.revision,
+        )
+
+    memory.service.reconciler = reconciler
+    report = await chat.capture(CONTEXT, Exchange(user_text=SPINNAKER))
+    await drain(memory)
+    job = (await jobs(memory))[report.job_ids[0]]
+    # apply_semantic_changes is off by default: the merge is proposed, not applied.
+    assert (job.status, job.result.kind) == ("proposed", "capture_proposal")
+    stored = await recall(memory, "uv Spinnaker packages pipelines", limit=10)
+    assert [(h.memory.summary, h.memory.revision) for h in stored] == [(UV, 1)]
+
+
+async def test_capture_is_scoped_to_owner_and_project(memory):
     gate = Gate({"uv": (0.9, 1.0), "Spinnaker": (0.9, 1.0)})
     alice = conversation(memory, gate)
     await alice.capture(
         TaskContext(task_id="a", project_id="app"), Exchange(user_text=UV)
     )
     await alice.capture(TaskContext(task_id="b"), Exchange(user_text=SPINNAKER))
+    await drain(memory)
 
     assert (await recall(memory, UV, owner="bob")) == []
     other = await recall(memory, "uv Spinnaker packages pipelines", project="other")
@@ -282,23 +349,18 @@ async def test_capture_is_scoped_to_owner_and_project(runtime):
         ),
     ],
 )
-async def test_invalid_gate_output_saves_nothing(runtime, verdicts, error):
-    memory, embedder = runtime
-
+async def test_invalid_gate_output_queues_nothing(memory, verdicts, error):
     async def gate(request):
         return verdicts(request.segments)
 
     report = await conversation(memory, gate).capture(
-        TaskContext(task_id="chat", project_id="app"),
-        Exchange(user_text=UV, assistant_text=SPINNAKER),
+        CONTEXT, Exchange(user_text=UV, assistant_text=SPINNAKER)
     )
-    assert (report.error, report.segments, report.saved) == (error, [], [])
-    assert embedder.batches == []
+    assert (report.error, report.segments, report.job_ids) == (error, [], [])
+    assert await jobs(memory) == {}
 
 
-async def test_gate_failure_and_timeout_are_reported_not_raised(runtime):
-    memory, _ = runtime
-
+async def test_gate_failure_and_timeout_are_reported_not_raised(memory):
     async def broken(request):
         raise ConnectionError("offline")
 
@@ -306,11 +368,10 @@ async def test_gate_failure_and_timeout_are_reported_not_raised(runtime):
         await asyncio.sleep(5)
         return []
 
-    context = TaskContext(task_id="chat", project_id="app")
     exchange = Exchange(user_text=UV)
-    failed = await conversation(memory, broken).capture(context, exchange)
+    failed = await conversation(memory, broken).capture(CONTEXT, exchange)
     timed_out = await conversation(memory, slow, gate_timeout_seconds=0.01).capture(
-        context, exchange
+        CONTEXT, exchange
     )
     assert (failed.error, timed_out.error) == ("ConnectionError", "TimeoutError")
     # A failed capture never blocks the next turn.
@@ -320,27 +381,38 @@ async def test_gate_failure_and_timeout_are_reported_not_raised(runtime):
     assert (await chat.before_reply(turn("again"))).update is ContextUpdate.UNCHANGED
 
 
-async def test_storage_failure_marks_kept_segments_failed(runtime):
-    memory, _ = runtime
+async def test_queue_refusal_marks_selected_segments_failed(memory):
+    chat = conversation(memory, Gate({"uv": (0.9, 1.0)}))
     await memory.call(
-        RegisterFieldRequest(
-            definition=FieldDefinition(name="importance", type=FieldType.KEYWORD)
+        BeginTaskRequest(context=CONTEXT, objective=chat.objective), owner_id="alice"
+    )
+    await memory.call(
+        CompleteTaskRequest(
+            task_id="chat", outcome=TaskOutcome(status="cancelled", summary="closed")
         ),
         owner_id="alice",
     )
-    report = await conversation(memory, Gate({"uv": (0.9, 1.0)})).capture(
-        TaskContext(task_id="chat", project_id="app"),
-        Exchange(user_text=f"Hi.\n\n{UV}"),
-    )
-    assert report.error == SchemaError.__name__
+    report = await chat.capture(CONTEXT, Exchange(user_text=f"Hi.\n\n{UV}"))
+    assert report.error == ConflictError.__name__
     assert [s.outcome for s in report.segments] == [
-        CaptureOutcome.IRRELEVANT,
-        CaptureOutcome.FAILED,
+        SegmentOutcome.IRRELEVANT,
+        SegmentOutcome.FAILED,
     ]
-    assert report.saved == []
+    assert report.job_ids == []
 
 
-def test_requires_an_embedder(tmp_path):
+async def test_task_begun_with_another_objective_is_not_adopted(memory):
+    gate = Gate({"uv": (0.9, 1.0)})
+    await conversation(memory, gate).capture(CONTEXT, Exchange(user_text=UV))
+    other = ConversationMemory(
+        memory, owner_id="alice", gate=gate, count_tokens=len, objective="Different"
+    )
+    report = await other.capture(CONTEXT, Exchange(user_text=SPINNAKER + " uv"))
+    assert report.error == ConflictError.__name__
+    assert [s.outcome for s in report.segments] == [SegmentOutcome.FAILED]
+
+
+def test_requires_an_embedder():
     memory = MemoryCore(
         MemoryService(
             Database(":memory:"),
@@ -389,12 +461,14 @@ async def test_decisions_gate_asks_two_questions_per_segment():
     ]
     (call,) = api.calls
     assert call["model"] == "gpt-6-luna" and call["timeout"] == 10.0
+    assert "Already remembered notes:\n\n(none)\n\nSegments:" in call["input"]
     assert f"[S0] (user) {UV}" in call["input"]
     assert f"[S2] (assistant) {SPINNAKER}" in call["input"]
     questions = call["questions"]
     assert [q["name"] for q in questions] == [a["name"] for a in ANSWERS]
     assert [q["type"] for q in questions] == ["predicate", "score"] * 3
     assert "[S2]" in questions[4]["instructions"]
+    assert "already remembered note" in questions[4]["instructions"]
     assert [level["label"] for level in questions[1]["levels"]] == [
         "negligible",
         "minor",
@@ -425,20 +499,24 @@ def test_decisions_gate_validates_configuration():
         DecisionsRelevanceGate(api.create, request_timeout_seconds=0)
 
 
-async def test_decisions_gate_drives_capture_end_to_end(runtime):
-    memory, _ = runtime
+async def test_decisions_gate_drives_capture_end_to_end(memory):
     api = Decisions(ANSWERS)
     chat = conversation(memory, DecisionsRelevanceGate(api.create))
     report = await chat.capture(
-        TaskContext(task_id="chat", project_id="app"),
+        CONTEXT,
         Exchange(user_text=UV, assistant_text=f"Noted.\n\n{SPINNAKER}"),
+        known=["Prefers tabs."],
     )
     assert report.error is None
     assert [s.outcome for s in report.segments] == [
-        CaptureOutcome.SAVED,
-        CaptureOutcome.IRRELEVANT,
-        CaptureOutcome.IRRELEVANT,
+        SegmentOutcome.QUEUED,
+        SegmentOutcome.IRRELEVANT,
+        SegmentOutcome.IRRELEVANT,
     ]
+    assert (
+        "Already remembered notes:\n\n[K0] Prefers tabs.\n\n" in api.calls[0]["input"]
+    )
+    await drain(memory)
     assert [h.memory.summary for h in await recall(memory, "uv packages")] == [UV]
 
 

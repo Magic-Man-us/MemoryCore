@@ -81,7 +81,6 @@ class _Pending:
     response: SessionContextResponse
     context: TaskContext
     full: ContextResponse
-    query: str | None
     supporting: tuple[MemoryHit, ...]
 
 
@@ -173,7 +172,6 @@ class SessionContext:
                 response,
                 context.model_copy(deep=True),
                 prepared.model_copy(deep=True),
-                request.query,
                 tuple(
                     hit.model_copy(deep=True) for hit in rendering.prepared.supporting
                 ),

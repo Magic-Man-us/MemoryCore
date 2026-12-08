@@ -89,6 +89,10 @@ async def main():
         report = await conversation.after_reply(
             draft, Exchange(user_text=user_text, assistant_text=reply)
         )
+        # Selected segments are queued; the worker reconciles them into memory. A
+        # real host runs `async with memory:` and the background worker does this.
+        while await memory.worker.run_once():
+            pass
         print(f"user: {user_text!r}")
         print(f"  recalled before reply: {recalled}")
         for item in report.segments:
