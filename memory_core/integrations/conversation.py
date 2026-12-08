@@ -346,6 +346,9 @@ class ConversationMemory:
         self, context: TaskContext, exchange: Exchange, *, known: Sequence[str] = ()
     ) -> ExchangeReport:
         """Judge one exchange and queue the selected segments as findings."""
+        # Frozen models can contain mutable containers. Snapshot task attributes
+        # before awaiting providers so the digest and findings use identical input.
+        context = TaskContext.model_validate(context.model_dump())
         exchange = Exchange.model_validate(exchange.model_dump())
         segments, unjudged = split_segments(exchange, self.policy)
         results: list[JudgedSegment] = []
