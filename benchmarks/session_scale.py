@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from memory_core import EmbeddingSpec
+from memory_core.memory.evaluation import p95
 from memory_core.memory.models import (
     ObservationMemory,
     PreferenceMemory,
@@ -83,7 +84,7 @@ def timing(samples: list[float], elapsed: float) -> Timing:
     return Timing(
         samples=len(samples),
         p50_ms=statistics.median(samples) * 1000,
-        p95_ms=sorted(samples)[math.ceil(len(samples) * 0.95) - 1] * 1000,
+        p95_ms=p95(samples) * 1000,
         elapsed_ms=elapsed * 1000,
     )
 

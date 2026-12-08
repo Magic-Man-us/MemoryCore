@@ -32,6 +32,9 @@ hardcoded into the evaluator.
 
 ## Read the report
 
+Latency uses the median for p50 and nearest rank for p95. For 20 cases, p95 is
+the 19th fastest time. Both include failed evaluations.
+
 - `decision_accuracy` requires a complete match with an acceptable decision, including
   target ID and expected revision. A correct action against the wrong memory fails.
 - `action_accuracy` measures only the action name. Compare it with decision accuracy

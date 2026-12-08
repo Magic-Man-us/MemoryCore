@@ -6,6 +6,7 @@ This reports evidence; it never changes the live embedding identity or search po
 
 from __future__ import annotations
 
+import math
 import statistics
 import time
 from typing import TYPE_CHECKING
@@ -15,7 +16,16 @@ from pydantic import Field
 from .models import Model, RecallRequest
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from .service import MemoryService
+
+
+def p95(samples: Sequence[float]) -> float:
+    """Return the nearest-rank 95th percentile of a nonempty sample."""
+    if not samples:
+        raise ValueError("p95 requires at least one sample")
+    return sorted(samples)[math.ceil(len(samples) * 0.95) - 1]
 
 
 class RetrievalCase(Model):
@@ -67,7 +77,6 @@ async def evaluate_retrieval(
                 0,
             )
         )
-    timings.sort()
     return RetrievalEvaluation(
         cases=len(cases),
         k=k,
@@ -75,5 +84,5 @@ async def evaluate_retrieval(
         mean_precision_at_k=statistics.mean(precisions),
         mean_reciprocal_rank=statistics.mean(reciprocals),
         p50_ms=statistics.median(timings),
-        p95_ms=timings[min(len(timings) - 1, int(0.95 * len(timings)))],
+        p95_ms=p95(timings),
     )

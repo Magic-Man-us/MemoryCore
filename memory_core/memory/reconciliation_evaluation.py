@@ -11,6 +11,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, ValidationError, model_validator
 
 from .errors import ConflictError, SchemaError
+from .evaluation import p95
 from .interfaces import Reconciler
 from .models import (
     DECISION_ADAPTER,
@@ -156,7 +157,7 @@ async def evaluate_reconciliation(
         status: sum(result.status == status for result in results)
         for status in ("correct", "incorrect", "invalid", "timeout", "error")
     }
-    timings = sorted(result.elapsed_ms for result in results)
+    timings = [result.elapsed_ms for result in results]
     return ReconciliationEvaluation(
         cases=len(cases),
         correct=counts["correct"],
@@ -171,6 +172,6 @@ async def evaluate_reconciliation(
         )
         / len(cases),
         p50_ms=statistics.median(timings),
-        p95_ms=timings[min(len(timings) - 1, int(0.95 * len(timings)))],
+        p95_ms=p95(timings),
         results=results,
     )

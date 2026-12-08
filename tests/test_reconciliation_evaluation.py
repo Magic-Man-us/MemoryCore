@@ -121,3 +121,13 @@ def test_evaluation_rejects_labels_storage_would_refuse():
     target["scope"] = {"kind": "project", "project_id": "another-project"}
     with pytest.raises(ValidationError, match="same kind and scope"):
         ReconciliationCase.model_validate(sample)
+
+
+def test_latency_percentile_uses_the_19th_sample_for_20_observations():
+    from benchmarks.memory_lifecycle import latency
+    from memory_core.memory.evaluation import p95
+
+    samples = [1000.0, *([1.0] * 19)]
+    assert p95(samples) == latency(samples)["p95_ms"] == 1.0
+    assert p95([7.0]) == 7.0
+    assert latency([])["p95_ms"] is None

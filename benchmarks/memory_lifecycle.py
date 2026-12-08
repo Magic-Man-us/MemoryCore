@@ -23,7 +23,7 @@ from pathlib import Path
 from sqlalchemy import text
 
 from memory_core import EmbeddingSpec, MemoryCore
-from memory_core.memory.evaluation import RetrievalCase, evaluate_retrieval
+from memory_core.memory.evaluation import RetrievalCase, evaluate_retrieval, p95
 from memory_core.memory.models import (
     ObservationMemory,
     RecallRequest,
@@ -46,19 +46,11 @@ class SyntheticEmbedder:
         return [rng.uniform(-1, 1) for _ in range(self.dimensions)]
 
 
-def percentile(samples, fraction):
-    return (
-        sorted(samples)[min(len(samples) - 1, int(len(samples) * fraction))]
-        if samples
-        else None
-    )
-
-
 def latency(samples):
     return {
         "samples": len(samples),
         "p50_ms": statistics.median(samples) if samples else None,
-        "p95_ms": percentile(samples, 0.95),
+        "p95_ms": p95(samples) if samples else None,
     }
 
 

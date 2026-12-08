@@ -10,6 +10,7 @@ import numpy as np
 
 from memory_core._native import PyVectorIndex
 from memory_core.indexing.semantic import HnswIndex, IndexPolicy
+from memory_core.memory.evaluation import p95
 
 
 def run(count, dimensions, queries, ef):
@@ -41,7 +42,7 @@ def run(count, dimensions, queries, ef):
     def stats(samples):
         return {
             "p50_ms": statistics.median(samples),
-            "p95_ms": sorted(samples)[min(len(samples) - 1, int(len(samples) * 0.95))],
+            "p95_ms": p95(samples),
         }
 
     return {

@@ -30,6 +30,7 @@ from pathlib import Path
 from sqlalchemy import text
 
 from memory_core import Database, EmbeddingSpec, MemoryCore, MemoryService
+from memory_core.memory.evaluation import p95
 from memory_core.memory.models import (
     ContainsAny,
     ObservationMemory,
@@ -200,12 +201,9 @@ async def main(count, dimensions, repetitions, profile_path=None):
                     assert all(
                         h.memory.metadata["topics"] == ["topic_0"] for h in result.hits
                     )
-            ordered = sorted(samples)
             timings[label] = {
                 "p50_ms": round(statistics.median(samples), 3),
-                "p95_ms": round(
-                    ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))], 3
-                ),
+                "p95_ms": round(p95(samples), 3),
                 "process_cpu_ms_per_query": round(
                     (time.process_time() - cpu_started) * 1000 / repetitions, 3
                 ),
