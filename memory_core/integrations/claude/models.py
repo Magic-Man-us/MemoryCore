@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from memory_core.memory.errors import ConflictError
+from memory_core.memory.errors import ConflictError, ContextBudgetError  # noqa: F401
 from memory_core.memory.models import Nonempty, TaskContext
 from memory_core.runtime.models import (
     CaptureResponse,
