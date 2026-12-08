@@ -10,6 +10,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, ValidationError, model_validator
 
+from .errors import ConflictError, SchemaError
 from .interfaces import Reconciler
 from .models import (
     DECISION_ADAPTER,
@@ -20,6 +21,7 @@ from .models import (
     Nonempty,
     Reconciliation,
 )
+from .reconciliation import validate_reconciliation_target
 
 
 class ReconciliationCase(Model):
@@ -41,10 +43,14 @@ class ReconciliationCase(Model):
             if isinstance(decision, Create):
                 continue
             target = neighbors.get(decision.target_id)
-            if target is None or target.revision != decision.expected_revision:
+            if target is None:
                 raise ValueError(
                     "expected decision must reference a supplied target and revision"
                 )
+            try:
+                validate_reconciliation_target(self.memory, target, decision)
+            except (ConflictError, SchemaError) as exc:
+                raise ValueError(str(exc)) from exc
         return self
 
 

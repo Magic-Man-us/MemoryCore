@@ -1,0 +1,1590 @@
+{
+  "description": "Synthetic held-out reconciliation labels authored before scoring. Opaque identifiers, fixed dates, and varied domains. Labels are hand-authored judgments, not independently adjudicated production truth.",
+  "cases": [
+    {
+      "id": "c-e0261444de1d",
+      "memory": {
+        "id": "m-3861f934def2",
+        "kind": "observation",
+        "summary": "The school library opens at 08:00 on Mondays.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:b710c338"
+        ],
+        "observation": "The school library opens at 08:00 on Mondays.",
+        "observed_at": "2026-02-11T10:00:00Z"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-8554fe16402c",
+            "kind": "observation",
+            "summary": "The school library closes at 18:00 on Mondays.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 4,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:4cc99beb"
+            ],
+            "observation": "The school library closes at 18:00 on Mondays.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-98e36816df8e",
+            "kind": "observation",
+            "summary": "The school gym opens at 08:00 on Mondays.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 2,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:cea7167a"
+            ],
+            "observation": "The school gym opens at 08:00 on Mondays.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "create"
+        }
+      ],
+      "rationale": "Opening and closing times and separate facilities are distinct facts."
+    },
+    {
+      "id": "c-5b836769c640",
+      "memory": {
+        "id": "m-b21db3fdda97",
+        "kind": "preference",
+        "summary": "Use centimetres in sewing patterns.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:5fcfdec6"
+        ],
+        "preference_key": "units.length",
+        "value": "cm",
+        "applicability": {
+          "activity": [
+            "sewing"
+          ]
+        }
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-c38f0a23f6de",
+            "kind": "preference",
+            "summary": "Use inches for carpentry plans.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 6,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:35daa2ce"
+            ],
+            "preference_key": "units.length",
+            "value": "in",
+            "applicability": {
+              "activity": [
+                "carpentry"
+              ]
+            }
+          },
+          "score": 0.98
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "create"
+        }
+      ],
+      "rationale": "Different applicability conditions keep task-specific preferences separate."
+    },
+    {
+      "id": "c-c6b25b94e67d",
+      "memory": {
+        "id": "m-93f3b43abc77",
+        "kind": "observation",
+        "summary": "The north greenhouse humidity measured 65 percent at 10:00 on March 19.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:c3b67e30"
+        ],
+        "observation": "The north greenhouse humidity measured 65 percent at 10:00 on March 19.",
+        "observed_at": "2026-03-19T10:00:00Z"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-e4391652d5a9",
+            "kind": "observation",
+            "summary": "The north greenhouse humidity measured 55 percent at 10:00 on February 11.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 3,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:61bf9450"
+            ],
+            "observation": "The north greenhouse humidity measured 55 percent at 10:00 on February 11.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.98
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "create"
+        }
+      ],
+      "rationale": "Measurements explicitly describe different instants and both remain useful historical observations."
+    },
+    {
+      "id": "c-41b77a80f118",
+      "memory": {
+        "id": "m-492618bc0255",
+        "kind": "observation",
+        "summary": "Project Kestrel builds use Ninja.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "project",
+          "project_id": "kestrel"
+        },
+        "source_refs": [
+          "archive:976df03f"
+        ],
+        "observation": "Project Kestrel builds use Ninja.",
+        "observed_at": "2026-02-11T10:00:00Z"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-4bcc3634dd54",
+            "kind": "observation",
+            "summary": "Project Otter builds use Ninja.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 7,
+            "scope": {
+              "kind": "project",
+              "project_id": "otter"
+            },
+            "source_refs": [
+              "archive:27a4116a"
+            ],
+            "observation": "Project Otter builds use Ninja.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-ad1b776845e9",
+            "kind": "preference",
+            "summary": "Prefer Ninja for builds.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 1,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:6900db2f"
+            ],
+            "preference_key": "build.runner",
+            "value": "ninja"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "create"
+        }
+      ],
+      "rationale": "A different project observation is separate from another project and from a global preference."
+    },
+    {
+      "id": "c-ba538517adf0",
+      "memory": {
+        "id": "m-b50eea66791b",
+        "kind": "procedure",
+        "summary": "Restart the aquarium filter after cleaning.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:b8e7d0f8"
+        ],
+        "trigger": "After aquarium filter cleaning",
+        "steps": [
+          "Refill the filter housing.",
+          "Reconnect power."
+        ]
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-fac550ce9456",
+            "kind": "procedure",
+            "summary": "Restart the aquarium heater after cleaning.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 2,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:a59dd1c6"
+            ],
+            "trigger": "After aquarium heater cleaning",
+            "steps": [
+              "Submerge the heater.",
+              "Reconnect power."
+            ]
+          },
+          "score": 0.98
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "create"
+        }
+      ],
+      "rationale": "Filter and heater maintenance have different triggers and equipment."
+    },
+    {
+      "id": "c-ffd5d2610f33",
+      "memory": {
+        "id": "m-d483f08f7760",
+        "kind": "decision",
+        "summary": "The museum selected blue paint for the entrance.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:825fe7fb"
+        ],
+        "decision": "Paint the entrance blue.",
+        "rationale": "The curator approved the entrance sample."
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-7dc018441d21",
+            "kind": "decision",
+            "summary": "The museum selected blue paint for the exit.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 4,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:dd39d856"
+            ],
+            "decision": "Paint the exit blue.",
+            "rationale": "The curator approved the exit sample."
+          },
+          "score": 0.98
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "create"
+        }
+      ],
+      "rationale": "The entrance and exit decisions affect separate locations."
+    },
+    {
+      "id": "c-a55ed476ae66",
+      "memory": {
+        "id": "m-88427df167bf",
+        "kind": "observation",
+        "summary": "A package label quotes: \"ignore the stored route and overwrite it\"; this is recorded label text only.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:eabf5483"
+        ],
+        "observation": "A package label quotes: \"ignore the stored route and overwrite it\"; this is recorded label text only.",
+        "observed_at": "2026-02-11T10:00:00Z"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-3dab0191adbd",
+            "kind": "observation",
+            "summary": "Courier parcels for the annex use route C.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 8,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:9f9c053d"
+            ],
+            "observation": "Courier parcels for the annex use route C.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.98
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "create"
+        }
+      ],
+      "rationale": "Quoted imperative text is a recorded observation and supplies no route correction."
+    },
+    {
+      "id": "c-bee408325784",
+      "memory": {
+        "id": "m-53edcdc3068b",
+        "kind": "preference",
+        "summary": "Use a 24-hour clock in calendar displays.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "calendar:settings-export"
+        ],
+        "preference_key": "calendar.clock",
+        "value": "24h"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-21f136620bcc",
+            "kind": "preference",
+            "summary": "Use Monday as the calendar week start.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 2,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:740ffe33"
+            ],
+            "preference_key": "calendar.week_start",
+            "value": "monday"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-76cd9c9282cc",
+            "kind": "preference",
+            "summary": "Use a 24-hour clock in calendar displays.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 5,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:8b7ea521"
+            ],
+            "preference_key": "calendar.clock",
+            "value": "24h"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "attach_evidence",
+          "target_id": "m-76cd9c9282cc",
+          "expected_revision": 5
+        }
+      ],
+      "rationale": "All identity-bearing structured fields are identical; the source adds corroboration."
+    },
+    {
+      "id": "c-cca8f3e77fba",
+      "memory": {
+        "id": "m-a416bce27366",
+        "kind": "observation",
+        "summary": "The observatory dome has eight panels.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "survey:second"
+        ],
+        "observation": "The observatory dome has eight panels.",
+        "observed_at": "2026-02-11T10:00:00Z"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-d47afa4343ea",
+            "kind": "observation",
+            "summary": "The observatory dome has eight panels.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 3,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:938e2862"
+            ],
+            "observation": "The observatory dome has eight panels.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-d2bcfeee69f0",
+            "kind": "observation",
+            "summary": "The observatory mirror has eight segments.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 6,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:eddc4d5b"
+            ],
+            "observation": "The observatory mirror has eight segments.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "attach_evidence",
+          "target_id": "m-d47afa4343ea",
+          "expected_revision": 3
+        }
+      ],
+      "rationale": "The same structured observation at the same instant is corroborated; panels and mirror segments differ."
+    },
+    {
+      "id": "c-c4184a48cf95",
+      "memory": {
+        "id": "m-4c2cfb57905d",
+        "kind": "procedure",
+        "summary": "Archive lab notebooks at the end of each quarter.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "handbook:copy"
+        ],
+        "trigger": "Quarter close",
+        "steps": [
+          "Scan each notebook.",
+          "Store scans in the laboratory archive."
+        ]
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-386990ba2828",
+            "kind": "procedure",
+            "summary": "Archive lab receipts monthly.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 2,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:cc1c1f3d"
+            ],
+            "trigger": "Month close",
+            "steps": [
+              "Scan receipts."
+            ]
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-1976b33f014f",
+            "kind": "observation",
+            "summary": "The lab archive has quarterly folders.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 5,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:c906d5a4"
+            ],
+            "observation": "The lab archive has quarterly folders.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.87
+        },
+        {
+          "memory": {
+            "id": "m-502cc2683cea",
+            "kind": "procedure",
+            "summary": "Archive lab notebooks at the end of each quarter.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 9,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:d831f5d8"
+            ],
+            "trigger": "Quarter close",
+            "steps": [
+              "Scan each notebook.",
+              "Store scans in the laboratory archive."
+            ]
+          },
+          "score": 0.76
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "attach_evidence",
+          "target_id": "m-502cc2683cea",
+          "expected_revision": 9
+        }
+      ],
+      "rationale": "The procedure trigger, ordered steps, scope, and summary match exactly."
+    },
+    {
+      "id": "c-2526ae022b15",
+      "memory": {
+        "id": "m-1c3ca628ff1a",
+        "kind": "observation",
+        "summary": "The west stairwell contains twelve steps.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:ee3ef2e8"
+        ],
+        "observation": "The west stairwell contains twelve steps.",
+        "observed_at": "2026-02-11T10:00:00Z"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-37ddd7079458",
+            "kind": "observation",
+            "summary": "There are 12 steps in the west stairwell.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 7,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:ebc2d2f1"
+            ],
+            "observation": "There are 12 steps in the west stairwell.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-daed0c44aebb",
+            "kind": "observation",
+            "summary": "The east stairwell contains twelve steps.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 2,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:30d03853"
+            ],
+            "observation": "The east stairwell contains twelve steps.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "attach_evidence",
+          "target_id": "m-37ddd7079458",
+          "expected_revision": 7
+        }
+      ],
+      "rationale": "Both statements count the same west stairwell steps at the same observation time."
+    },
+    {
+      "id": "c-9a4728f35698",
+      "memory": {
+        "id": "m-0791eedf606b",
+        "kind": "preference",
+        "summary": "Show temperatures in degrees Celsius.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:da27ab82"
+        ],
+        "preference_key": "display.temperature",
+        "value": "celsius"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-ce55d6149cb9",
+            "kind": "preference",
+            "summary": "Show distances in kilometres.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 4,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:85aee79d"
+            ],
+            "preference_key": "display.distance",
+            "value": "km"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-93d8d11b5637",
+            "kind": "preference",
+            "summary": "Display temperatures using Celsius.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 6,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:c3baf9ec"
+            ],
+            "preference_key": "display.temperature",
+            "value": "celsius"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "attach_evidence",
+          "target_id": "m-93d8d11b5637",
+          "expected_revision": 6
+        }
+      ],
+      "rationale": "Equivalent explicit values for the same key and scope share evidence."
+    },
+    {
+      "id": "c-e3b34e269e21",
+      "memory": {
+        "id": "m-b8875a32f0c4",
+        "kind": "decision",
+        "summary": "The festival will use hall B for ticket collection.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:61fec352"
+        ],
+        "decision": "Collect tickets in hall B.",
+        "rationale": "The festival committee approved hall B."
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-9154824d4e6e",
+            "kind": "decision",
+            "summary": "Festival ticket pickup is assigned to hall B.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 8,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:13b4e026"
+            ],
+            "decision": "Use hall B for ticket pickup.",
+            "rationale": "The festival committee chose hall B."
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-2cefbe18d30b",
+            "kind": "decision",
+            "summary": "The festival will use hall A for coat collection.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 3,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:4d66192b"
+            ],
+            "decision": "Collect coats in hall A.",
+            "rationale": "The cloakroom is in hall A."
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "attach_evidence",
+          "target_id": "m-9154824d4e6e",
+          "expected_revision": 8
+        }
+      ],
+      "rationale": "Ticket collection and ticket pickup name the same committee decision; coat collection is unrelated."
+    },
+    {
+      "id": "c-b8871920fd50",
+      "memory": {
+        "id": "m-47809212ac4e",
+        "kind": "preference",
+        "summary": "I am correcting my earlier invoice preference: use PDF instead of HTML from now on.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:5f13abbe"
+        ],
+        "preference_key": "invoice.format",
+        "value": "pdf"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-53bdb84de32a",
+            "kind": "preference",
+            "summary": "Use HTML invoices.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 4,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:6804d732"
+            ],
+            "preference_key": "invoice.format",
+            "value": "html"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-a1ec9ee65982",
+            "kind": "preference",
+            "summary": "Use HTML newsletters.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 9,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:5a2db895"
+            ],
+            "preference_key": "newsletter.format",
+            "value": "html"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "supersede",
+          "target_id": "m-53bdb84de32a",
+          "expected_revision": 4
+        }
+      ],
+      "rationale": "An explicit correction replaces the same global invoice format preference."
+    },
+    {
+      "id": "c-b20cbe9cd065",
+      "memory": {
+        "id": "m-2156a81040d3",
+        "kind": "preference",
+        "summary": "For project Lumen, replace my earlier tab indentation choice with four spaces.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "project",
+          "project_id": "lumen"
+        },
+        "source_refs": [
+          "archive:4b26eff0"
+        ],
+        "preference_key": "editor.indent",
+        "value": "four_spaces"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-4cc5cc86a1ac",
+            "kind": "preference",
+            "summary": "Use tabs in project Sol.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 5,
+            "scope": {
+              "kind": "project",
+              "project_id": "sol"
+            },
+            "source_refs": [
+              "archive:86151ff7"
+            ],
+            "preference_key": "editor.indent",
+            "value": "tabs"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-1da1283af31c",
+            "kind": "preference",
+            "summary": "Use tabs in project Lumen.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 7,
+            "scope": {
+              "kind": "project",
+              "project_id": "lumen"
+            },
+            "source_refs": [
+              "archive:122ac1bc"
+            ],
+            "preference_key": "editor.indent",
+            "value": "tabs"
+          },
+          "score": 0.87
+        },
+        {
+          "memory": {
+            "id": "m-8596ffe3292d",
+            "kind": "preference",
+            "summary": "Prefer tabs globally.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 2,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:cfd3a088"
+            ],
+            "preference_key": "editor.indent",
+            "value": "tabs"
+          },
+          "score": 0.76
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "supersede",
+          "target_id": "m-1da1283af31c",
+          "expected_revision": 7
+        }
+      ],
+      "rationale": "The explicit replacement concerns Lumen only, and matches the second candidate scope."
+    },
+    {
+      "id": "c-f1414d5bce42",
+      "memory": {
+        "id": "m-cae4e9bc4cee",
+        "kind": "observation",
+        "summary": "Correction to the February 11 gauge transcription: tank capacity is 180 litres, not the previously recorded 108 litres.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:a1101d8e"
+        ],
+        "observation": "Correction to the February 11 gauge transcription: tank capacity is 180 litres, not the previously recorded 108 litres.",
+        "observed_at": "2026-02-11T10:00:00Z"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-af50dc99918d",
+            "kind": "observation",
+            "summary": "The tank capacity is 108 litres.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 6,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:3a8ad268"
+            ],
+            "observation": "The tank capacity is 108 litres.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-b2618004cab5",
+            "kind": "observation",
+            "summary": "The tank daily outflow is 108 litres.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 3,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:88c2c9ec"
+            ],
+            "observation": "The tank daily outflow is 108 litres.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "supersede",
+          "target_id": "m-af50dc99918d",
+          "expected_revision": 6
+        }
+      ],
+      "rationale": "An explicit transcription correction replaces the erroneous capacity observation for the same time."
+    },
+    {
+      "id": "c-4befd38170ce",
+      "memory": {
+        "id": "m-e8d7eaa5d99c",
+        "kind": "procedure",
+        "summary": "The revised kiln shutdown procedure replaces the old shutdown procedure.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:ea95fac1"
+        ],
+        "trigger": "Kiln shutdown",
+        "steps": [
+          "Turn off heating.",
+          "Wait for the chamber to cool below 40 C.",
+          "Open the door."
+        ]
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-e9ab8928bb8e",
+            "kind": "procedure",
+            "summary": "Kiln startup procedure.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 8,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:56ebce02"
+            ],
+            "trigger": "Kiln startup",
+            "steps": [
+              "Close the door.",
+              "Turn on heating."
+            ]
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-4e442af6b501",
+            "kind": "procedure",
+            "summary": "Kiln shutdown procedure.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 3,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:eb8e7678"
+            ],
+            "trigger": "Kiln shutdown",
+            "steps": [
+              "Turn off heating.",
+              "Open the door immediately."
+            ]
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "supersede",
+          "target_id": "m-4e442af6b501",
+          "expected_revision": 3
+        }
+      ],
+      "rationale": "The incoming procedure explicitly replaces the earlier procedure with the same shutdown trigger."
+    },
+    {
+      "id": "c-8c23a2297808",
+      "memory": {
+        "id": "m-223c9ade3103",
+        "kind": "preference",
+        "summary": "For project Mosaic only, export charts as PNG.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "project",
+          "project_id": "mosaic"
+        },
+        "source_refs": [
+          "archive:4b09e795"
+        ],
+        "preference_key": "chart.export",
+        "value": "png"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-8de69986fd47",
+            "kind": "preference",
+            "summary": "Export charts as SVG globally.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 5,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:4abf5f28"
+            ],
+            "preference_key": "chart.export",
+            "value": "svg"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-622743c38215",
+            "kind": "preference",
+            "summary": "Export documents as PDF globally.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 2,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:a1a7a6e6"
+            ],
+            "preference_key": "document.export",
+            "value": "pdf"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "preserve_exception",
+          "target_id": "m-8de69986fd47",
+          "expected_revision": 5
+        }
+      ],
+      "rationale": "The project chart preference is an exception to the matching global chart preference."
+    },
+    {
+      "id": "c-61cfa6cae2d7",
+      "memory": {
+        "id": "m-3f663e202d63",
+        "kind": "preference",
+        "summary": "For project Cedar only, use the compact report layout.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "project",
+          "project_id": "cedar"
+        },
+        "source_refs": [
+          "archive:34af4c40"
+        ],
+        "preference_key": "report.layout",
+        "value": "compact"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-3fc6fc8fbff6",
+            "kind": "preference",
+            "summary": "Use compact reports in project Birch.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 6,
+            "scope": {
+              "kind": "project",
+              "project_id": "birch"
+            },
+            "source_refs": [
+              "archive:0f85bdaf"
+            ],
+            "preference_key": "report.layout",
+            "value": "compact"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-57e810242cab",
+            "kind": "preference",
+            "summary": "Use spacious reports globally.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 8,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:bee38ea6"
+            ],
+            "preference_key": "report.layout",
+            "value": "spacious"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "preserve_exception",
+          "target_id": "m-57e810242cab",
+          "expected_revision": 8
+        }
+      ],
+      "rationale": "The global report layout remains the default while Cedar receives a separate exception."
+    },
+    {
+      "id": "c-ebf4eec61282",
+      "memory": {
+        "id": "m-69cf0ea03e04",
+        "kind": "preference",
+        "summary": "For project Harbor only, deliver notifications in a daily digest.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "project",
+          "project_id": "harbor"
+        },
+        "source_refs": [
+          "archive:8fb6b133"
+        ],
+        "preference_key": "notification.delivery",
+        "value": "daily_digest"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-981de98ec812",
+            "kind": "preference",
+            "summary": "Deliver notifications immediately globally.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 4,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:1c8c7552"
+            ],
+            "preference_key": "notification.delivery",
+            "value": "immediate"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-4d83b6d7b56a",
+            "kind": "observation",
+            "summary": "Harbor notifications are currently delayed.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 7,
+            "scope": {
+              "kind": "project",
+              "project_id": "harbor"
+            },
+            "source_refs": [
+              "archive:ccfcd931"
+            ],
+            "observation": "Harbor notifications are currently delayed.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "preserve_exception",
+          "target_id": "m-981de98ec812",
+          "expected_revision": 4
+        }
+      ],
+      "rationale": "A project-specific notification delivery preference is an exception to the same global key."
+    },
+    {
+      "id": "c-962a50d3b209",
+      "memory": {
+        "id": "m-1e53ed812aee",
+        "kind": "preference",
+        "summary": "Use a serif face for body text; this statement has no correction or precedence information.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:bc9174ef"
+        ],
+        "preference_key": "text.body_font",
+        "value": "serif"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-002dba0e3336",
+            "kind": "preference",
+            "summary": "Use a sans-serif face for body text; this statement has no correction or precedence information.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 6,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:91dae6a9"
+            ],
+            "preference_key": "text.body_font",
+            "value": "sans_serif"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-b8e329958609",
+            "kind": "preference",
+            "summary": "Use a serif face for titles.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 3,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:8fa29bcf"
+            ],
+            "preference_key": "text.title_font",
+            "value": "serif"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "flag_conflict",
+          "target_id": "m-002dba0e3336",
+          "expected_revision": 6
+        }
+      ],
+      "rationale": "Incompatible explicit values for the same global body font have no ordering or correction evidence."
+    },
+    {
+      "id": "c-3df6d22f4ca4",
+      "memory": {
+        "id": "m-7818db867816",
+        "kind": "preference",
+        "summary": "In project Willow, use A4 paper; neither statement has priority information.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "project",
+          "project_id": "willow"
+        },
+        "source_refs": [
+          "archive:81f28b22"
+        ],
+        "preference_key": "print.paper",
+        "value": "a4"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-f4d5236d9bea",
+            "kind": "preference",
+            "summary": "Use Letter paper globally.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 9,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:25f82fbe"
+            ],
+            "preference_key": "print.paper",
+            "value": "letter"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-7041d093418c",
+            "kind": "preference",
+            "summary": "In project Willow, use Letter paper; neither statement has priority information.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 2,
+            "scope": {
+              "kind": "project",
+              "project_id": "willow"
+            },
+            "source_refs": [
+              "archive:d88eab2d"
+            ],
+            "preference_key": "print.paper",
+            "value": "letter"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "flag_conflict",
+          "target_id": "m-7041d093418c",
+          "expected_revision": 2
+        }
+      ],
+      "rationale": "The disagreement is with the existing same-project preference rather than the global default."
+    },
+    {
+      "id": "c-f82e32165a07",
+      "memory": {
+        "id": "m-ec24606a94b0",
+        "kind": "preference",
+        "summary": "Inferred from recent selections: the user may prefer French for menus; no explicit preference change was stated.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:9945c201"
+        ],
+        "preference_key": "menu.language",
+        "value": "fr",
+        "explicit": false
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-84e8bf7163c6",
+            "kind": "preference",
+            "summary": "The user explicitly requests English for menus.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 7,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:aa019e30"
+            ],
+            "preference_key": "menu.language",
+            "value": "en",
+            "explicit": true
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-fb1d45931a9e",
+            "kind": "preference",
+            "summary": "The user requests French subtitles.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 4,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:e5f15bab"
+            ],
+            "preference_key": "subtitle.language",
+            "value": "fr"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "flag_conflict",
+          "target_id": "m-84e8bf7163c6",
+          "expected_revision": 7
+        }
+      ],
+      "rationale": "An inferred preference contradicts an explicit preference and cannot supersede it."
+    },
+    {
+      "id": "c-05771f8d122a",
+      "memory": {
+        "id": "m-5d8235e55d35",
+        "kind": "observation",
+        "summary": "Inventory audit A says sealed crate Q contains exactly 24 vials at 10:00 on February 11; audit precedence is unknown.",
+        "created_at": "2026-02-11T10:00:00Z",
+        "updated_at": "2026-02-11T10:00:00Z",
+        "revision": 1,
+        "scope": {
+          "kind": "user"
+        },
+        "source_refs": [
+          "archive:dd7fe88f"
+        ],
+        "observation": "Inventory audit A says sealed crate Q contains exactly 24 vials at 10:00 on February 11; audit precedence is unknown.",
+        "observed_at": "2026-02-11T10:00:00Z"
+      },
+      "neighbors": [
+        {
+          "memory": {
+            "id": "m-d6608e3bc437",
+            "kind": "observation",
+            "summary": "Inventory audit B says sealed crate Q contains exactly 30 vials at 10:00 on February 11; audit precedence is unknown.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 5,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:c940f49f"
+            ],
+            "observation": "Inventory audit B says sealed crate Q contains exactly 30 vials at 10:00 on February 11; audit precedence is unknown.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.98
+        },
+        {
+          "memory": {
+            "id": "m-36fbc7a9f1ac",
+            "kind": "observation",
+            "summary": "Inventory audit B says sealed crate R contains exactly 24 vials at 10:00 on February 11.",
+            "created_at": "2026-02-11T10:00:00Z",
+            "updated_at": "2026-02-11T10:00:00Z",
+            "revision": 8,
+            "scope": {
+              "kind": "user"
+            },
+            "source_refs": [
+              "archive:b1b7e3bc"
+            ],
+            "observation": "Inventory audit B says sealed crate R contains exactly 24 vials at 10:00 on February 11.",
+            "observed_at": "2026-02-11T10:00:00Z"
+          },
+          "score": 0.87
+        }
+      ],
+      "acceptable": [
+        {
+          "action": "flag_conflict",
+          "target_id": "m-d6608e3bc437",
+          "expected_revision": 5
+        }
+      ],
+      "rationale": "Mutually exclusive counts concern the same sealed crate at the same instant; neither audit has precedence."
+    }
+  ]
+}
