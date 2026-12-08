@@ -81,7 +81,6 @@ class _Pending:
     response: SessionContextResponse
     context: TaskContext
     full: ContextResponse
-    query: str | None
     supporting: tuple[MemoryHit, ...]
 
 
@@ -159,11 +158,15 @@ class SessionContext:
                 supporting=rendering.prepared.supporting,
                 receipt=prepared.receipt,
                 withdrawn=rendering.prepared.withdrawn,
-                update=ContextUpdate.UNCHANGED
-                if unchanged
-                else ContextUpdate.INITIAL
-                if previous is None
-                else ContextUpdate.UPDATED,
+                update=(
+                    ContextUpdate.UNCHANGED
+                    if unchanged
+                    else (
+                        ContextUpdate.INITIAL
+                        if previous is None
+                        else ContextUpdate.UPDATED
+                    )
+                ),
                 text="" if unchanged else rendering.text,
                 used_tokens=0 if unchanged else rendering.used,
                 omitted_supporting=rendering.omitted_supporting,
@@ -173,7 +176,6 @@ class SessionContext:
                 response,
                 context.model_copy(deep=True),
                 prepared.model_copy(deep=True),
-                request.query,
                 tuple(
                     hit.model_copy(deep=True) for hit in rendering.prepared.supporting
                 ),
