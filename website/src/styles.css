@@ -461,6 +461,7 @@ h1 span {
 }
 
 .architecture-section,
+.integrations-section,
 .performance-section,
 .quickstart-section {
   position: relative;
@@ -888,6 +889,10 @@ h1 span {
     #080d1b;
 }
 
+.integrations-section .feature-grid {
+  margin-top: 0;
+}
+
 .code-shell {
   max-width: 1060px;
   margin: 0 auto;
@@ -940,6 +945,14 @@ pre {
 .code-keyword { color: #a683ff; }
 .code-string { color: #55dbe8; }
 .code-number { color: #70a2ff; }
+.code-comment { color: var(--muted); }
+
+.feature-grid code,
+.performance-copy code {
+  font-family: "Geist Mono", monospace;
+  font-size: 0.9em;
+  color: var(--cyan);
+}
 
 .code-status {
   display: flex;
@@ -1218,6 +1231,7 @@ footer > div a:hover {
   .scroll-cue { display: none; }
 
   .architecture-section,
+  .integrations-section,
   .performance-section,
   .quickstart-section {
     padding: 90px 20px;

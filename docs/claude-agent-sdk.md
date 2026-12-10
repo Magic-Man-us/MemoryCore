@@ -2,7 +2,7 @@
 
 `memory_core.integrations.claude` attaches task memory to actual Claude Agent SDK
 runs. It is optional: importing `memory_core` does not import the Claude SDK.
-Python coordinates the lifecycle; the existing Rust engine performs retrieval.
+Memory storage and retrieval run in your process against local SQLite.
 
 ## Install and run
 

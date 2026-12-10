@@ -250,7 +250,7 @@ class MemoryService:
             raise EmbeddingError("embedding dimension mismatch or non-finite values")
         if not any(vector):
             raise EmbeddingError("zero embedding is not searchable")
-        # Validate float32 representability at the same boundary as the Rust engine.
+        # Validate float32 representability at the same boundary as the Rust index.
         if any(abs(v) > 3.402823466e38 for v in vector):
             raise EmbeddingError("embedding exceeds float32 range")
         norm = math.hypot(*vector)

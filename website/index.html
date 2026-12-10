@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="MemoryCore is typed, owner-scoped memory for AI agents, with SQLite persistence and Rust vector ranking."
+      content="MemoryCore is typed, owner-scoped memory for AI agents: SQLite persistence, metadata filtering, and in-process vector search."
     />
     <meta name="theme-color" content="#050814" />
     <title>MemoryCore — Typed memory for AI agents</title>
@@ -30,6 +30,7 @@
 
       <nav aria-label="Primary navigation">
         <a href="#architecture">Architecture</a>
+        <a href="#integrations">Integrations</a>
         <a href="#performance">Performance</a>
         <a href="#quickstart">Quick start</a>
       </nav>
@@ -53,12 +54,13 @@
         <div class="hero-glow hero-glow-violet"></div>
 
         <div class="hero-copy">
-          <p class="eyebrow">Memory infrastructure for AI</p>
+          <p class="eyebrow">Local memory for AI agents</p>
           <h1>Typed memory for <span>AI agents.</span></h1>
           <p class="hero-description">
             Preferences, decisions, observations, and procedures, stored per
-            owner in <strong>SQLite</strong> and ranked by a Rust vector index.
-            No services to run.
+            owner in <strong>SQLite</strong>. Agents get the rules that apply
+            before they act; what they learn is captured and reconciled after.
+            Runs in your Python process, with no services to run.
           </p>
 
           <div class="hero-actions">
@@ -76,7 +78,7 @@
           </div>
 
           <ul class="proof-list" aria-label="Project highlights">
-            <li><span class="proof-icon" aria-hidden="true">&lt;/&gt;</span> Rust + Python</li>
+            <li><span class="proof-icon" aria-hidden="true">&lt;/&gt;</span> Python 3.12+</li>
             <li><span class="proof-icon database-icon" aria-hidden="true"></span> SQLite</li>
             <li><span class="proof-icon shield-icon" aria-hidden="true">✓</span> MIT Licensed</li>
           </ul>
@@ -104,7 +106,7 @@
           </div>
           <div class="core-label">
             <span>Owner-scoped store</span>
-            <strong>SQLite · Rust ranking</strong>
+            <strong>SQLite · per-owner index</strong>
           </div>
         </div>
 
@@ -167,18 +169,88 @@
               <i></i><i></i><i></i><b></b>
             </div>
             <div>
-              <p>Rust vector index</p>
-              <h3>Exact ranking over eligible records</h3>
+              <p>04 · Retrieval</p>
+              <h3>Filter first, then rank</h3>
               <span>
-                Owner, scope, status, and metadata filters run first. Cosine
-                similarity and query-token coverage rank the rest.
+                Owner, project, status, and metadata filters run before
+                similarity. Semantic candidates come from an exact cosine index
+                (a small Rust extension) or optional HNSW; keyword matches are
+                merged in.
               </span>
             </div>
             <dl>
               <div><dt>Query path</dt><dd>Filter, then rank</dd></div>
-              <div><dt>Persistence</dt><dd>SQLite</dd></div>
-              <div><dt>Runtime</dt><dd>Async-safe</dd></div>
+              <div><dt>Vector index</dt><dd>Exact or HNSW</dd></div>
+              <div><dt>Source of truth</dt><dd>SQLite</dd></div>
             </dl>
+          </article>
+        </div>
+      </section>
+
+      <section class="integrations-section" id="integrations">
+        <div class="section-heading">
+          <div>
+            <p class="section-kicker">Agent integrations</p>
+            <h2>Memory before the reply, capture after it.</h2>
+          </div>
+          <p>
+            Every integration calls the core's typed operations. Task, Claude,
+            and conversation capture share one durable write queue, so
+            reconciliation, retries, and replay happen in one place.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article>
+            <span class="feature-number">01</span>
+            <h3>Task lifecycle</h3>
+            <p>
+              Prepare context before a task, record findings to a durable
+              queue, and let a background worker reconcile them and run
+              bounded dream passes.
+            </p>
+          </article>
+          <article>
+            <span class="feature-number">02</span>
+            <h3>Session context</h3>
+            <p>
+              Add scoped preferences and supporting memories to an existing
+              Claude, OpenAI, or local-model conversation, within a token
+              budget you measure.
+            </p>
+          </article>
+          <article>
+            <span class="feature-number">03</span>
+            <h3>Conversation memory</h3>
+            <p>
+              Recall related memories before each reply. After it, a relevance
+              gate picks the parts worth keeping and queues them as findings.
+            </p>
+          </article>
+          <article>
+            <span class="feature-number">04</span>
+            <h3>Claude Agent SDK</h3>
+            <p>
+              <code>ClaudeMemoryAgent</code> attaches task memory to real SDK
+              runs. Importing MemoryCore never loads a vendor SDK.
+            </p>
+          </article>
+          <article>
+            <span class="feature-number">05</span>
+            <h3>MCP over stdio</h3>
+            <p>
+              <code>python -m memory_core.mcpapp</code> serves the same typed
+              operations to a local MCP client. There is no HTTP server.
+            </p>
+          </article>
+          <article>
+            <span class="feature-number">06</span>
+            <h3>Owner-scoped</h3>
+            <p>
+              The owner comes from your host, never from model arguments.
+              Owner and project eligibility are enforced outside the agent's
+              filters.
+            </p>
           </article>
         </div>
       </section>
@@ -188,13 +260,14 @@
           <p class="section-kicker">Measured locally</p>
           <h2>Numbers from one synthetic run.</h2>
           <p>
-            50,000 records with 384-dimensional vectors, 30 warm queries, one
-            machine, release build. Reproduce with <code>benchmarks/memory_scale.py</code>.
+            50,000 records with 384-dimensional vectors, exact index, 30 warm
+            queries, release build, one machine. Not a semantic-quality
+            benchmark. Reproduce with <code>benchmarks/memory_scale.py</code>.
           </p>
 
           <div class="metric-grid">
-            <div><strong>3.2<span> ms</span></strong><p>Median recall, filtered to about 500 records</p></div>
-            <div><strong>30<span> ms</span></strong><p>Median unfiltered recall</p></div>
+            <div><strong>3.6<span> ms</span></strong><p>Median recall, filtered to about 500 records</p></div>
+            <div><strong>31<span> ms</span></strong><p>Median unfiltered recall</p></div>
             <div><strong>0</strong><p>Required external services</p></div>
             <div><strong>4</strong><p>Typed memory kinds</p></div>
           </div>
@@ -218,7 +291,7 @@
             </li>
             <li class="trace-active">
               <span class="trace-time">03</span>
-              <div><strong>rank</strong><small>Rust vector index</small></div>
+              <div><strong>rank</strong><small>exact index or HNSW</small></div>
               <i>top-k</i>
             </li>
             <li>
@@ -227,7 +300,7 @@
               <i>✓</i>
             </li>
           </ol>
-          <div class="trace-footer"><span>Filtered recall, median</span><strong>3.2 ms</strong></div>
+          <div class="trace-footer"><span>Filtered recall, median</span><strong>3.6 ms</strong></div>
         </div>
       </section>
 
@@ -249,13 +322,18 @@
             <span>quickstart.py</span>
             <span>Python 3.12+</span>
           </div>
-          <pre><code><span class="code-keyword">from</span> memory_core <span class="code-keyword">import</span> Database, EmbeddingSpec, MemoryService
+          <pre><code><span class="code-keyword">from</span> memory_core <span class="code-keyword">import</span> Database, MemoryService
+<span class="code-keyword">from</span> memory_core.memory.embedding <span class="code-keyword">import</span> LocalSentenceEmbedder
 <span class="code-keyword">from</span> memory_core.memory.models <span class="code-keyword">import</span> PreferenceMemory, RememberRequest, TaskContext
 
+embedder = LocalSentenceEmbedder(
+    <span class="code-string">"./models/all-MiniLM-L6-v2"</span>,  <span class="code-comment"># an existing local model directory</span>
+    model_id=<span class="code-string">"all-MiniLM-L6-v2"</span>, revision=<span class="code-string">"1"</span>, dimensions=<span class="code-number">384</span>,
+)
 memory = MemoryService(
     Database(<span class="code-string">"./memory.db"</span>),
-    embedding_spec=EmbeddingSpec(model_id=<span class="code-string">"minilm"</span>, revision=<span class="code-string">"1"</span>, dimensions=<span class="code-number">384</span>),
-    embedder=my_embedder,
+    embedding_spec=embedder.spec,
+    embedder=embedder,
 )
 
 <span class="code-keyword">await</span> memory.call(
@@ -284,8 +362,8 @@ prefs = <span class="code-keyword">await</span> memory.resolve_prefs(
             <span class="feature-number">01</span>
             <h3>Bring your embedder</h3>
             <p>
-              Implement one async protocol and pass raw text. MemoryCore embeds
-              at the boundary.
+              Load an existing local model, or implement one async
+              <code>embed</code> method. Writes and queries then take raw text.
             </p>
           </article>
           <article>
@@ -293,15 +371,15 @@ prefs = <span class="code-keyword">await</span> memory.resolve_prefs(
             <h3>Filter before similarity</h3>
             <p>
               Register metadata fields per owner, then filter with eq, in,
-              contains, range, and exists before ranking.
+              contains_any, contains_all, range, and exists before ranking.
             </p>
           </article>
           <article>
             <span class="feature-number">03</span>
-            <h3>Plug into agents</h3>
+            <h3>Delete for real</h3>
             <p>
-              A task lifecycle, an MCP stdio server, and a Claude Agent SDK
-              binding share one typed dispatcher.
+              <code>forget</code> hard-deletes a record and every stored copy:
+              archives, dream plans, and the HNSW snapshot.
             </p>
           </article>
         </div>
@@ -339,7 +417,7 @@ prefs = <span class="code-keyword">await</span> memory.resolve_prefs(
         </svg>
         <span>MemoryCore</span>
       </a>
-      <p>Typed agent memory with SQLite persistence and Rust vector search.</p>
+      <p>Typed, owner-scoped memory for AI agents, stored in SQLite.</p>
       <div>
         <a href="https://github.com/Magic-Man-us/MemoryCore">GitHub</a>
         <a href="https://github.com/Magic-Man-us/MemoryCore/blob/main/README.md">Documentation</a>

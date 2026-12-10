@@ -1,7 +1,8 @@
 # MemoryCore
 
 Local memory for AI agents: typed Python operations, SQLite persistence, indexed
-metadata filtering, and Rust vector search. Retrieve a small set of relevant memories,
+metadata filtering, and in-process vector search (an exact cosine index in a small Rust
+extension, or optional HNSW). Retrieve a small set of relevant memories,
 resolve applicable coding preferences, and consolidate overlapping records with an audit trail.
 
 No AWS, hosted vector database, or remote embedding service is required. Supply vectors
@@ -138,15 +139,16 @@ checks, including when multiple service instances share the database.
 
 ## Measured performance
 
-A local synthetic run with **50,000 records and 384-dimensional vectors**, using 30 warm
-queries and a release build, measured approximately:
+A local synthetic run with **50,000 records and 384-dimensional vectors**, using the
+default exact index, 30 warm queries, and a release build on an AMD Ryzen 9 9950X,
+measured ([raw output](docs/benchmark-50000.json)):
 
 | Operation | Median | p95 |
 |---|---:|---:|
-| Unfiltered recall | 30 ms | 31 ms |
-| Recall filtered to about 500 records | 3.2 ms | 4.3 ms |
+| Unfiltered recall | 31 ms | 31 ms |
+| Recall filtered to about 500 records | 3.6 ms | 3.9 ms |
 
-Cold recall including hydration took 1.5 seconds. Process peak RSS was about 300 MiB,
+Cold recall including hydration took 1.4 seconds. Process peak RSS was about 305 MiB,
 including fixture construction. Recall ran on one worker thread, with worker CPU time
 equal to wall time. Each query returned at most five memories; all 12 matching preference
 rules were returned independently of top-k.
@@ -169,7 +171,7 @@ uv run python examples/typed_memory.py
 
 CI exercises Rust, Python 3.12/3.13, and the examples. The scale benchmark is manual and
 requires no additional CI service. The [project website](https://magic-man-us.github.io/MemoryCore/)
-contains the earlier visual overview; this README and the linked docs describe the 0.4 API.
+is an overview; this README and the linked docs are the reference for the 0.4 API.
 
 Package metadata declares the MIT license.
 
