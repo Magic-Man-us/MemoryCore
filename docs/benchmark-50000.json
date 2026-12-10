@@ -2,20 +2,45 @@
   "count": 50000,
   "dimensions": 384,
   "repetitions": 30,
-  "fixture_load_seconds": 1.814,
-  "cold_recall_including_hydration_seconds": 9.195,
+  "fixture_load_seconds": 0.702,
+  "cold_recall_including_hydration_seconds": 1.444,
   "warm_recall": {
     "all": {
-      "p50_ms": 151.842,
-      "p95_ms": 202.091
+      "p50_ms": 30.668,
+      "p95_ms": 30.979,
+      "process_cpu_ms_per_query": 30.726,
+      "worker_cpu_ms_per_query": 30.479,
+      "worker_threads": 1,
+      "peak_active_threads": 2
     },
     "filtered": {
-      "p50_ms": 11.754,
-      "p95_ms": 16.3
+      "p50_ms": 3.59,
+      "p95_ms": 3.896,
+      "process_cpu_ms_per_query": 3.646,
+      "worker_cpu_ms_per_query": 3.524,
+      "worker_threads": 1,
+      "peak_active_threads": 2
     }
   },
-  "max_rss_mib_linux": 371.3,
+  "max_rss_mib_linux": 305.3,
   "returned_to_agent": 5,
   "preference_rules_retrieved": 12,
+  "measurements": {
+    "owner_id": "benchmark",
+    "memories_by_status": {
+      "active": 50012
+    },
+    "jobs_by_status": {},
+    "oldest_ready_wait_seconds": null,
+    "resident_payloads": 256,
+    "archived_records": 0,
+    "cached_records": 50012,
+    "records_after_dream_cursor": 50012,
+    "database_file_bytes": 209674240,
+    "wal_file_bytes": 210985232,
+    "allocated_database_bytes": 209801216,
+    "reusable_database_bytes": 0,
+    "sampled_at": 1796872396.2938142
+  },
   "note": "Synthetic CPU benchmark; not a real-embedding semantic recall evaluation. RSS includes fixture generation."
 }

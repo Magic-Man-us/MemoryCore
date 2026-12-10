@@ -1,8 +1,8 @@
 # Automatic task memory
 
 MemoryCore owns context preparation, durable capture, bounded knowledge resolution,
-reconciliation, and background dreaming. Python orchestrates these operations; the
-existing Rust engine performs vector search. No hosted service is required.
+reconciliation, and background dreaming. These run in your process against local
+SQLite. No hosted service is required.
 
 ## Start with a runnable example
 
